@@ -50,7 +50,7 @@ var valueFlags = map[string]bool{"-o": true, "--range": true, "--format": true, 
 // 各コマンドで使える指定。仕様: docs/spec/cli.md#コマンド
 var allowed = map[string]map[string]bool{
 	"info": {"--keyframes": true, "--json": true, "--lang": true, "--quiet": true},
-	"cut": {"-o": true, "--range": true, "--remove": true, "--join": true, "--format": true, "--project": true,
+	"cut": {"-o": true, "--range": true, "--remove": true, "--join": true, "--format": true, "--project": true, "--smart": true,
 		"--force": true, "--overwrite": true, "--json": true, "--lang": true, "--quiet": true},
 }
 
@@ -364,6 +364,9 @@ func (c *cli) cut() error {
 		return err
 	}
 	b := info.Boundaries()
+	if o.set["--smart"] {
+		return c.smartCut(info, src, proj, times, psize, join)
+	}
 	var ranges [][2]int64
 	switch {
 	case proj != nil:
@@ -395,53 +398,142 @@ func (c *cli) cut() error {
 		return i18n.Err("err.nothing_to_export")
 	}
 
-	type job struct {
-		out  string
-		segs [][2]int64
+	outs, err := c.outputs(src, len(ranges), join)
+	if err != nil {
+		return err
 	}
-	var jobs []job
-	if join || len(ranges) == 1 {
-		jobs = []job{{o.output, ranges}}
-	} else {
-		ext := filepath.Ext(o.output)
-		stem := strings.TrimSuffix(o.output, ext)
-		for i, r := range ranges {
-			jobs = append(jobs, job{fmt.Sprintf("%s_%03d%s", stem, i+1, ext), [][2]int64{r}})
+	var results []cutResult
+	for n, out := range outs {
+		segs := ranges
+		if len(outs) > 1 {
+			segs = ranges[n : n+1]
 		}
-	}
-	// 書き始める前に、すべての出力先を確かめる（途中で止まって一部だけできるのを避ける）
-	for _, j := range jobs {
-		if sameFile(j.out, src) {
-			return i18n.Err("cli.err.same_as_source", j.out)
-		}
-		if _, err := os.Stat(j.out); err == nil && !o.set["--overwrite"] {
-			return i18n.Err("cli.err.exists", j.out)
-		}
-	}
-
-	type result struct {
-		Path  string `json:"path"`
-		Bytes int64  `json:"bytes"`
-	}
-	var results []result
-	for n, j := range jobs {
-		size, err := core.Export(info, j.segs, j.out, psize,
-			c.progress("cli.progress.export", n+1, len(jobs), filepath.Base(j.out)), c.canceled)
+		size, err := core.Export(info, segs, out, psize,
+			c.progress("cli.progress.export", n+1, len(outs), filepath.Base(out)), c.canceled)
 		c.endProgress()
 		if err != nil {
 			return err
 		}
-		results = append(results, result{j.out, size})
-		if !o.set["--json"] && !o.set["--quiet"] {
-			fmt.Fprintln(c.stderr, i18n.T("cli.done", j.out))
+		results = append(results, cutResult{Path: out, Bytes: size})
+		c.done(out)
+	}
+	return c.report(results)
+}
+
+type cutResult struct {
+	Path    string `json:"path"`
+	Bytes   int64  `json:"bytes"`
+	Rebuilt *int   `json:"rebuilt_frames,omitempty"` // スマートカットで作り直した絵の数
+}
+
+// outputs は、n 個の区間を書き出すファイル名を決め、書き始める前にすべての出力先を確かめる
+// （途中で止まって一部だけできるのを避ける）。
+func (c *cli) outputs(src string, n int, join bool) ([]string, error) {
+	var outs []string
+	if join || n == 1 {
+		outs = []string{c.o.output}
+	} else {
+		ext := filepath.Ext(c.o.output)
+		stem := strings.TrimSuffix(c.o.output, ext)
+		for i := 0; i < n; i++ {
+			outs = append(outs, fmt.Sprintf("%s_%03d%s", stem, i+1, ext))
 		}
 	}
-	if o.set["--json"] {
+	for _, out := range outs {
+		if sameFile(out, src) {
+			return nil, i18n.Err("cli.err.same_as_source", out)
+		}
+		if _, err := os.Stat(out); err == nil && !c.o.set["--overwrite"] {
+			return nil, i18n.Err("cli.err.exists", out)
+		}
+	}
+	return outs, nil
+}
+
+func (c *cli) done(out string) {
+	if !c.o.set["--json"] && !c.o.set["--quiet"] {
+		fmt.Fprintln(c.stderr, i18n.T("cli.done", out))
+	}
+}
+
+func (c *cli) report(results []cutResult) error {
+	if c.o.set["--json"] {
 		return writeJSON(c.stdout, struct {
-			Outputs []result `json:"outputs"`
+			Outputs []cutResult `json:"outputs"`
 		}{results})
 	}
 	return nil
+}
+
+// smartCut は、フレーム単位で切る（端だけ作り直す）。時刻は最も近いフレームに合わせる。
+// 仕様: docs/spec/cli.md#cut-の指定
+// 仕様: docs/spec/smart-cut.md
+func (c *cli) smartCut(info *core.TSInfo, src string, proj *core.Project, times [][2]float64, psize int, join bool) error {
+	ff := core.FindFFmpeg()
+	if ff == "" {
+		return i18n.Err("err.no_ffmpeg_smart")
+	}
+	fr, err := core.LoadFrames(info)
+	if err != nil {
+		return err
+	}
+	toFrames := func(ts [][2]float64) [][2]int {
+		var out [][2]int
+		for _, t := range ts {
+			if s, e := fr.Nearest(t[0]), fr.Nearest(t[1]); e > s {
+				out = append(out, [2]int{s, e})
+			}
+		}
+		return out
+	}
+	var segs [][2]int
+	switch {
+	case proj != nil:
+		b := info.Boundaries()
+		var ts [][2]float64
+		for _, r := range proj.BoundaryRanges(b) {
+			ts = append(ts, [2]float64{b[r[0]].T, b[r[1]].T})
+		}
+		segs = toFrames(ts)
+		if proj.Mode == core.ModeRemove {
+			segs = core.Complement(segs, 0, fr.Len())
+		}
+	case c.o.set["--remove"]:
+		segs = core.Complement(toFrames(times), 0, fr.Len())
+	default:
+		segs = toFrames(times)
+	}
+	if len(segs) == 0 {
+		return i18n.Err("err.nothing_to_export")
+	}
+	outs, err := c.outputs(src, len(segs), join)
+	if err != nil {
+		return err
+	}
+	var results []cutResult
+	for n, out := range outs {
+		ss := segs
+		if len(outs) > 1 {
+			ss = segs[n : n+1]
+		}
+		res, err := core.SmartExport(c.ctx, info, fr, ss, out, psize, core.SmartOptions{FFmpeg: ff},
+			c.progress("cli.progress.export", n+1, len(outs), filepath.Base(out)))
+		c.endProgress()
+		if err != nil {
+			return err
+		}
+		var size int64
+		if st, err := os.Stat(out); err == nil {
+			size = st.Size()
+		}
+		rebuilt := res.Rebuilt
+		results = append(results, cutResult{Path: out, Bytes: size, Rebuilt: &rebuilt})
+		c.done(out)
+		if !c.o.set["--json"] && !c.o.set["--quiet"] {
+			fmt.Fprintln(c.stderr, i18n.T("cli.info.smart", res.Rebuilt))
+		}
+	}
+	return c.report(results)
 }
 
 func sameFile(a, b string) bool {

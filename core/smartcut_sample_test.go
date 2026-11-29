@@ -48,9 +48,6 @@ func loadSmartSrc(t *testing.T, path string) *smartSrc {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.PCRPID == info.VideoPID {
-		t.Skip("PCR が映像と同じ PID の録画には、試作はまだ対応していない")
-	}
 	pics, err := Pictures(info)
 	if err != nil {
 		t.Fatal(err)
@@ -318,7 +315,7 @@ func vbvOf(t *testing.T, path string) (late int, maxOcc int, limit int) {
 	lastArr := make([]int64, len(ps))
 	k := 0
 	c := &smartCut{info: info}
-	c.forPackets(f, 0, info.Total, func(idx int64, p []byte) error {
+	c.forPackets(f, 0, info.Total, func(idx int64, p, _ []byte) error {
 		if int(p[1]&0x1F)<<8|int(p[2]) != info.VideoPID || idx < ps[0].Pkt {
 			return nil
 		}

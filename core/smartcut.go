@@ -50,6 +50,7 @@ type smartItem struct {
 
 type smartCut struct {
 	ctx      context.Context
+	fr       *Frames
 	info     *TSInfo
 	pics     []Picture // 符号化の順番
 	disp     []Picture // 表示の順番
@@ -64,49 +65,187 @@ type smartCut struct {
 	result   SmartResult
 }
 
-// SmartExportMPEG2 は、表示の順番で [start, end) の絵を outPath（188 バイトの TS）に書き出す。
-// pics は Pictures(info) の結果。
-func SmartExportMPEG2(ctx context.Context, info *TSInfo, pics []Picture, start, end int, outPath string, opt SmartOptions) (*SmartResult, error) {
-	if info.VideoType != vtMPEG2 {
-		return nil, errors.New("smartcut: MPEG-2 only")
+// Frames は、映像のすべての絵の一覧（フレーム単位で位置を扱うため）。
+// 仕様: docs/spec/smart-cut.md#有効化と位置の指定
+type Frames struct {
+	Pics     []Picture // 符号化の順番
+	Disp     []Picture // 表示の順番
+	dispOf   []int     // 符号化の番号 → 表示の番号
+	base     int64     // 最初の PTS（時刻 0 の位置。キーフレームの時刻と同じ基準）
+	FrameDur int64     // 1 フレームの長さ（90kHz）
+	first    int       // デコードできる最初のフレーム（表示の番号）
+}
+
+// LoadFrames は、映像の絵の一覧を作る。スマートカットに対応していない映像ならエラー。
+func LoadFrames(info *TSInfo) (*Frames, error) {
+	if err := SmartSupported(info); err != nil {
+		return nil, err
 	}
-	if info.PCRPID == info.VideoPID {
-		return nil, errors.New("smartcut: PCR が映像と同じ PID の録画には、まだ対応していません")
+	pics, err := Pictures(info)
+	if err != nil {
+		return nil, err
 	}
-	if start < 0 || end > len(pics) || start >= end {
+	return newFrames(pics)
+}
+
+func newFrames(pics []Picture) (*Frames, error) {
+	if len(pics) < 2 {
 		return nil, i18n.Err("err.nothing_to_export")
+	}
+	f := &Frames{Pics: pics, Disp: DisplayOrder(pics)}
+	f.dispOf = make([]int, len(pics))
+	for d, p := range f.Disp {
+		f.dispOf[p.Coded] = d
+	}
+	f.base = f.Disp[0].PTS
+	// 録画が GOP の途中から始まっていると、最初の I より前に表示されるフレームは、参照先がファイルに無くデコードできない
+	f.first = len(f.Disp)
+	for _, p := range pics {
+		if p.Type == 'I' {
+			f.first = f.dispOf[p.Coded]
+			break
+		}
+	}
+	var diffs []int64
+	for i := 1; i < len(f.Disp) && i < 200; i++ {
+		diffs = append(diffs, f.Disp[i].PTS-f.Disp[i-1].PTS)
+	}
+	sort.Slice(diffs, func(a, b int) bool { return diffs[a] < diffs[b] })
+	f.FrameDur = diffs[len(diffs)/2]
+	return f, nil
+}
+
+// Len はフレームの数。
+func (f *Frames) Len() int { return len(f.Disp) }
+
+// Time は、表示の番号 d のフレームの時刻（秒。ファイルの先頭が 0）。d が Len() ならファイルの末尾。
+func (f *Frames) Time(d int) float64 {
+	if d >= len(f.Disp) {
+		return float64(f.Disp[len(f.Disp)-1].PTS-f.base+f.FrameDur) / 90000
+	}
+	return float64(f.Disp[d].PTS-f.base) / 90000
+}
+
+// Nearest は、時刻 t（秒）に最も近いフレームの番号（0〜Len()）を返す。
+func (f *Frames) Nearest(t float64) int {
+	v := f.base + int64(t*90000+0.5)
+	k := sort.Search(len(f.Disp), func(i int) bool { return f.Disp[i].PTS >= v })
+	if k > 0 && (k == len(f.Disp) || v-f.Disp[k-1].PTS < f.Disp[k].PTS-v) {
+		k--
+	}
+	if k == len(f.Disp)-1 && v >= f.Disp[k].PTS+f.FrameDur/2 {
+		k = len(f.Disp)
+	}
+	return k
+}
+
+// FirstDecodable は、デコードできる最初のフレームの番号。これより前のフレームは、スマートカットでは書き出さない。
+func (f *Frames) FirstDecodable() int { return f.first }
+
+// IsKey は、表示の番号 d がキーフレーム（I）か（末尾もキーフレーム扱い）。
+func (f *Frames) IsKey(d int) bool { return d >= len(f.Disp) || f.Disp[d].Type == 'I' }
+
+// SmartSupported は、スマートカットできる映像かを返す（できなければ理由）。
+// 仕様: docs/spec/smart-cut.md#対応する映像
+func SmartSupported(info *TSInfo) error {
+	if info.VideoType != vtMPEG2 {
+		return i18n.Err("err.smart_codec", info.CodecName())
+	}
+	return nil
+}
+
+// SmartExport は、表示の番号の区間 segs（[start, end)）を、この順につなげて outPath に書き出す。
+// 両端がキーフレームの区間は、無劣化カットとまったく同じに書く（受入基準 7）。
+// outPSize は 188 / 192 / 0（元と同じ）。
+// 仕様: docs/spec/smart-cut.md#書き出しの結果
+func SmartExport(ctx context.Context, info *TSInfo, fr *Frames, segs [][2]int, outPath string, outPSize int, opt SmartOptions, progress func(float64)) (*SmartResult, error) {
+	if err := SmartSupported(info); err != nil {
+		return nil, err
 	}
 	if opt.Q <= 0 {
 		opt.Q = 2
 	}
-	c := &smartCut{ctx: ctx, info: info, pics: pics, opt: opt, ats: newATS(info)}
-	c.disp = DisplayOrder(pics)
-	c.dispOf = make([]int, len(pics))
-	for d, p := range c.disp {
-		c.dispOf[p.Coded] = d
+	var total int64
+	var clipped [][2]int
+	for _, sg := range segs {
+		if sg[0] < 0 || sg[1] > fr.Len() || sg[0] >= sg[1] {
+			return nil, i18n.Err("err.nothing_to_export")
+		}
+		// デコードできないフレーム（録画の先頭）は作り直せないので、区間から外す
+		sg[0] = max(sg[0], fr.first)
+		if sg[0] >= sg[1] {
+			continue
+		}
+		clipped = append(clipped, sg)
+		total += fr.pktOfDisp(sg[1], info) - fr.Disp[sg[0]].Pkt
 	}
-	var diffs []int64
-	for i := 1; i < len(c.disp) && i < 200; i++ {
-		diffs = append(diffs, c.disp[i].PTS-c.disp[i-1].PTS)
+	segs = clipped
+	if len(segs) == 0 {
+		return nil, i18n.Err("err.nothing_to_export")
 	}
-	sort.Slice(diffs, func(a, b int) bool { return diffs[a] < diffs[b] })
-	if len(diffs) == 0 {
-		return nil, errors.New("smartcut: 絵が少なすぎます")
+	src, err := os.Open(info.Path)
+	if err != nil {
+		return nil, err
 	}
-	c.frameDur = diffs[len(diffs)/2]
+	defer src.Close()
+	res := &SmartResult{Lossless: true}
+	var done int64
+	cancel := func() bool { return ctx.Err() != nil }
+	err = writeAtomic(outPath, func(dst io.Writer) error {
+		w := newPktWriter(info, dst, outPSize)
+		for _, sg := range segs {
+			start, end := sg[0], sg[1]
+			n := fr.pktOfDisp(end, info) - fr.Disp[start].Pkt
+			if fr.IsKey(start) && fr.IsKey(end) {
+				if _, err := w.copySeg(src, fr.Disp[start].Pkt, fr.pktOfDisp(end, info), func(b int64) {
+					if progress != nil && total > 0 {
+						progress(float64(done*int64(info.PSize)+b) / float64(total*int64(info.PSize)))
+					}
+				}, cancel); err != nil {
+					return err
+				}
+			} else {
+				c := &smartCut{ctx: ctx, info: info, fr: fr, pics: fr.Pics, disp: fr.Disp, dispOf: fr.dispOf,
+					frameDur: fr.FrameDur, opt: opt, ats: newATS(info)}
+				r, err := c.run(start, end, w)
+				if err != nil {
+					return err
+				}
+				res.Lossless = false
+				res.Rebuilt += r.Rebuilt
+				res.Q = max(res.Q, r.Q)
+			}
+			if err := w.flush(); err != nil {
+				return err
+			}
+			done += n
+			if progress != nil && total > 0 {
+				progress(float64(done) / float64(total))
+			}
+		}
+		return w.flush()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return res, nil
+}
 
-	// 両端がキーフレームなら、無劣化カットとまったく同じにする（受入基準 7）
-	if c.disp[start].Type == 'I' && (end == len(c.disp) || c.disp[end].Type == 'I') {
-		to := info.Total
-		if end < len(c.disp) {
-			to = c.disp[end].Pkt
-		}
-		if _, err := Export(info, [][2]int64{{c.disp[start].Pkt, to}}, outPath, 0, nil, nil); err != nil {
-			return nil, err
-		}
-		return &SmartResult{Lossless: true}, nil
+// pktOfDisp は、表示の番号 d のキーフレームが始まるパケット（d が末尾ならファイルの末尾）。
+func (f *Frames) pktOfDisp(d int, info *TSInfo) int64 {
+	if d >= len(f.Disp) {
+		return info.Total
 	}
-	return c.run(start, end, outPath)
+	return f.Disp[d].Pkt
+}
+
+// SmartExportMPEG2 は、表示の番号で [start, end) の 1 区間を書き出す（試作のテスト用）。
+func SmartExportMPEG2(ctx context.Context, info *TSInfo, pics []Picture, start, end int, outPath string, opt SmartOptions) (*SmartResult, error) {
+	fr, err := newFrames(pics)
+	if err != nil {
+		return nil, err
+	}
+	return SmartExport(ctx, info, fr, [][2]int{{start, end}}, outPath, 0, opt, nil)
 }
 
 // leadingBs は、符号化の番号 ci の I の直後に続く、表示が I より前の B の数。
@@ -127,7 +266,7 @@ func (c *smartCut) nextI(d int) int {
 	return -1
 }
 
-func (c *smartCut) run(start, end int, outPath string) (*SmartResult, error) {
+func (c *smartCut) run(start, end int, w *pktWriter) (*SmartResult, error) {
 	if c.opt.TempDir == "" {
 		dir, err := os.MkdirTemp("", "kittoku-smart-")
 		if err != nil {
@@ -224,7 +363,7 @@ func (c *smartCut) run(start, end int, outPath string) (*SmartResult, error) {
 			}
 		}
 	}
-	return c.write(outPath, start, end, encHead, encTail, headSlotsTo, copyFrom, copyTo, tailSlotsFrom, dropVideo)
+	return c.write(w, start, end, encHead, encTail, headSlotsTo, copyFrom, copyTo, tailSlotsFrom, dropVideo)
 }
 
 // pkt は、符号化の番号 ci の絵が始まるパケット番号（範囲外ならファイルの末尾）。
@@ -406,7 +545,7 @@ func (c *smartCut) encodeRetry(from, to int, force []int, bf, q int) ([]encPic, 
 }
 
 // write は、元のパケットを読みながら、映像のパケットを詰め直して書き出す。
-func (c *smartCut) write(outPath string, start, end int, encHead, encTail func(q int) ([]smartItem, error),
+func (c *smartCut) write(w *pktWriter, start, end int, encHead, encTail func(q int) ([]smartItem, error),
 	headSlotsTo, copyFrom, copyTo, tailSlotsFrom int64, dropVideo [][2]int64) (*SmartResult, error) {
 	info := c.info
 	startT := c.disp[start].PTS
@@ -428,10 +567,14 @@ func (c *smartCut) write(outPath string, start, end int, encHead, encTail func(q
 	defer f.Close()
 	var videoSlots []int64
 	slotBytes := map[int64]int{}
+	pcrSlot := map[int64]bool{} // PCR を運ぶ映像パケット（作り直した絵には使わない）
 	pesOf := map[int][]pesStart{}
-	if err := c.forPackets(f, scanFrom, scanTo, func(idx int64, p []byte) error {
+	if err := c.forPackets(f, scanFrom, scanTo, func(idx int64, p, _ []byte) error {
 		pid := int(p[1]&0x1F)<<8 | int(p[2])
 		if pid == info.VideoPID {
+			if hasPCR(p) {
+				pcrSlot[idx] = true
+			}
 			videoSlots = append(videoSlots, idx)
 			slotBytes[idx] = len(payloadOf(p, 0))
 			return nil
@@ -459,7 +602,8 @@ func (c *smartCut) write(outPath string, start, end int, encHead, encTail func(q
 		}
 		return true
 	}
-	// 機械による時刻の補間の差を見込んで、バッファは上限の 95% までにする
+	// 機械による時刻の補間の差を見込んで、バッファは上限の 95% までにする。
+	// ただし元の録画がそれを超えている場所では、元の録画の同じ場所の最大量までは認める（元より悪くしない）
 	vbvLimit := c.seq.VBVBufferBits / 8 * 95 / 100
 	assign := map[int64][]byte{}
 	firstUsed, lastUsed := copyFrom, copyTo-1
@@ -469,7 +613,7 @@ func (c *smartCut) write(outPath string, start, end int, encHead, encTail func(q
 	if encHead != nil {
 		var slots []int64
 		for _, s := range videoSlots {
-			if s < headSlotsTo {
+			if s < headSlotsTo && !pcrSlot[s] {
 				slots = append(slots, s)
 			}
 		}
@@ -490,7 +634,8 @@ func (c *smartCut) write(outPath string, start, end int, encHead, encTail func(q
 			for _, it := range items {
 				maxDTS = max(maxDTS, it.dts)
 			}
-			if occ := c.simulateVBV(videoSlots, slotBytes, as, copied, first, maxDTS*300); occ > vbvLimit {
+			orig := c.simulateVBV(videoSlots, slotBytes, nil, func(int64) bool { return true }, first, maxDTS*300)
+			if occ := c.simulateVBV(videoSlots, slotBytes, as, copied, first, maxDTS*300); occ > max(vbvLimit, orig) {
 				lastErr = fmt.Errorf("smartcut: 先頭の部分でデコーダのバッファがあふれます（%d / %d バイト）", occ, vbvLimit)
 				continue
 			}
@@ -509,7 +654,7 @@ func (c *smartCut) write(outPath string, start, end int, encHead, encTail func(q
 	if encTail != nil {
 		var slots []int64
 		for _, s := range videoSlots {
-			if s >= tailSlotsFrom {
+			if s >= tailSlotsFrom && !pcrSlot[s] {
 				slots = append(slots, s)
 			}
 		}
@@ -541,7 +686,8 @@ func (c *smartCut) write(outPath string, start, end int, encHead, encTail func(q
 				}
 			}
 			warm = max(warm, firstUsed)
-			if occ := c.simulateVBV(videoSlots, slotBytes, as, copied, warm, maxDTS*300); occ > vbvLimit {
+			orig := c.simulateVBV(videoSlots, slotBytes, nil, func(int64) bool { return true }, warm, maxDTS*300)
+			if occ := c.simulateVBV(videoSlots, slotBytes, as, copied, warm, maxDTS*300); occ > max(vbvLimit, orig) {
 				lastErr = fmt.Errorf("smartcut: 末尾の部分でデコーダのバッファがあふれます（%d / %d バイト）", occ, vbvLimit)
 				continue
 			}
@@ -620,39 +766,37 @@ func (c *smartCut) write(outPath string, start, end int, encHead, encTail func(q
 		Z = info.Total - 1
 	}
 
-	// 書き出す
-	tmp := outPath + ".part"
-	dst, err := os.Create(tmp)
-	if err != nil {
-		return nil, err
-	}
-	fail := func(err error) (*SmartResult, error) {
-		dst.Close()
-		os.Remove(tmp)
-		return nil, err
-	}
+	// 書き出す（連続性カウンタは、区間の中で PID ごとにつなげ直す）
 	var cc [8192]byte
-	var ob []byte
-	emit := func(p []byte) {
+	emit := func(p []byte, idx int64, raw []byte) {
 		pid := int(p[1]&0x1F)<<8 | int(p[2])
 		q := append([]byte(nil), p[:188]...)
 		if pid != 0x1FFF && q[3]&0x10 != 0 {
 			q[3] = q[3]&0xF0 | cc[pid]&0x0F
 			cc[pid]++
+		} else if pid != 0x1FFF {
+			q[3] = q[3]&0xF0 | (cc[pid]-1)&0x0F // ペイロードの無いパケットは、直前と同じ値
 		}
-		ob = append(ob, q...)
+		var full []byte
+		if info.Hdr > 0 && raw != nil {
+			full = append(append(full, raw[:info.Hdr]...), q...)
+		} else if info.Hdr == 0 {
+			full = q
+		}
+		w.put(q, idx, full)
 	}
 	src, err := os.Open(info.Path)
 	if err != nil {
-		return fail(err)
+		return nil, err
 	}
 	defer src.Close()
 	psi, err := psiPackets(info, src, A)
 	if err != nil {
-		return fail(err)
+		return nil, err
 	}
+	w.startSeg(A)
 	for _, r := range psi {
-		emit(r[info.Hdr:])
+		emit(r[info.Hdr:], A, r)
 	}
 	null := nullPacket()
 	var started [8192]bool
@@ -665,19 +809,21 @@ func (c *smartCut) write(outPath string, start, end int, encHead, encTail func(q
 		return false
 	}
 	pesIdx := map[int]int{}
-	err = c.forPackets(f, A, Z+1, func(idx int64, p []byte) error {
+	err = c.forPackets(f, A, Z+1, func(idx int64, p, raw []byte) error {
 		pid := int(p[1]&0x1F)<<8 | int(p[2])
 		switch {
 		case pid == info.VideoPID:
 			if d, ok := assign[idx]; ok {
-				emit(d)
+				emit(d, idx, raw)
 			} else if idx >= copyFrom && idx < copyTo && !inRanges(dropVideo, idx) {
-				emit(p)
+				emit(p, idx, raw)
+			} else if hasPCR(p) {
+				emit(pcrOnly(p), idx, raw) // 映像を運ばなくなった位置でも、PCR は残す
 			} else {
-				emit(null)
+				emit(null, idx, raw)
 			}
 		case pid == 0 || pid == info.PMTPID || pid == info.PCRPID && p[3]&0x10 == 0:
-			emit(p)
+			emit(p, idx, raw)
 		case keepPES[pid] != nil:
 			rs := keepPES[pid]
 			k := pesIdx[pid]
@@ -686,7 +832,7 @@ func (c *smartCut) write(outPath string, start, end int, encHead, encTail func(q
 			}
 			pesIdx[pid] = k
 			if k < len(rs) && idx >= rs[k].from {
-				emit(p)
+				emit(p, idx, raw)
 			}
 		case pesOf[pid] != nil && hasTimed(pesOf[pid]):
 			// 時刻のある PES で、区間に入るものが無い
@@ -695,14 +841,11 @@ func (c *smartCut) write(outPath string, start, end int, encHead, encTail func(q
 				started[pid] = true
 			}
 			if started[pid] || p[3]&0x10 == 0 {
-				emit(p)
+				emit(p, idx, raw)
 			}
 		}
-		if len(ob) > 4<<20 {
-			if _, err := dst.Write(ob); err != nil {
-				return err
-			}
-			ob = ob[:0]
+		if err := w.flushIfLarge(); err != nil {
+			return err
 		}
 		if c.ctx.Err() != nil {
 			return ErrCancel
@@ -710,17 +853,6 @@ func (c *smartCut) write(outPath string, start, end int, encHead, encTail func(q
 		return nil
 	})
 	if err != nil {
-		return fail(err)
-	}
-	if _, err := dst.Write(ob); err != nil {
-		return fail(err)
-	}
-	if err := dst.Close(); err != nil {
-		os.Remove(tmp)
-		return nil, err
-	}
-	if err := os.Rename(tmp, outPath); err != nil {
-		os.Remove(tmp)
 		return nil, err
 	}
 	res := c.result
@@ -744,8 +876,8 @@ func hasTimed(list []pesStart) bool {
 	return false
 }
 
-// forPackets は、パケット [from, to) を 188 バイトの TS パケットとして順に渡す。
-func (c *smartCut) forPackets(f *os.File, from, to int64, fn func(idx int64, p []byte) error) error {
+// forPackets は、パケット [from, to) を、188 バイトの TS パケットと元の形式のパケット（raw）として順に渡す。
+func (c *smartCut) forPackets(f *os.File, from, to int64, fn func(idx int64, p, raw []byte) error) error {
 	info := c.info
 	buf := make([]byte, chunkPackets*info.PSize)
 	for cur := from; cur < to; {
@@ -753,11 +885,12 @@ func (c *smartCut) forPackets(f *os.File, from, to int64, fn func(idx int64, p [
 		rn, err := f.ReadAt(buf[:n*int64(info.PSize)], info.Origin+cur*int64(info.PSize))
 		np := int64(rn / info.PSize)
 		for k := int64(0); k < np; k++ {
-			p := buf[int(k)*info.PSize+info.Hdr : int(k)*info.PSize+info.Hdr+188]
+			raw := buf[int(k)*info.PSize : int(k+1)*info.PSize]
+			p := raw[info.Hdr : info.Hdr+188]
 			if p[0] != syncByte {
 				continue
 			}
-			if err := fn(cur+k, p); err != nil {
+			if err := fn(cur+k, p, raw); err != nil {
 				return err
 			}
 		}
@@ -972,4 +1105,23 @@ func countRebuilt(items []smartItem) int {
 		}
 	}
 	return n
+}
+
+// hasPCR は、TS パケットが PCR を運んでいるか。
+func hasPCR(p []byte) bool {
+	return p[3]&0x20 != 0 && p[4] >= 7 && p[5]&0x10 != 0
+}
+
+// pcrOnly は、PCR だけを運ぶ（ペイロードの無い）パケットを作る。
+func pcrOnly(p []byte) []byte {
+	q := make([]byte, 188)
+	q[0], q[1], q[2] = 0x47, p[1]&0x1F, p[2]
+	q[3] = 0x20 | p[3]&0x0F // adaptation field のみ。連続性カウンタは進めない
+	q[4] = 183
+	q[5] = 0x10 // PCR_flag
+	copy(q[6:12], p[6:12])
+	for i := 12; i < 188; i++ {
+		q[i] = 0xFF
+	}
+	return q
 }

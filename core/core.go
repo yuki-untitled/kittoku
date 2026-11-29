@@ -686,15 +686,9 @@ func (t *atsTable) slope(i int) int64 { // 1パケットあたりの27MHz tick
 // Export: segments=[(startPkt,endPkt)] を連結して outPath へ。
 // outPSize: 188(TS) / 192(M2TS・MTS・AVCHD) / 0=元と同じ。形式が違う場合はパケットを包み直すだけ(無劣化)。
 func Export(info *TSInfo, segs [][2]int64, outPath string, outPSize int, progress func(float64), cancel func() bool) (int64, error) {
-	if outPSize == 0 {
-		outPSize = info.PSize
-	}
 	var totalBytes int64
 	for _, s := range segs {
-		e := s[1]
-		if e > info.Total {
-			e = info.Total
-		}
+		e := min(s[1], info.Total)
 		if e > s[0] {
 			totalBytes += (e - s[0]) * int64(info.PSize)
 		}
@@ -707,123 +701,180 @@ func Export(info *TSInfo, segs [][2]int64, outPath string, outPSize int, progres
 		return 0, err
 	}
 	defer src.Close()
+	var written int64
+	err = writeAtomic(outPath, func(dst io.Writer) error {
+		w := newPktWriter(info, dst, outPSize)
+		for _, s := range segs {
+			n, err := w.copySeg(src, s[0], s[1], func(done int64) {
+				if progress != nil {
+					progress(float64(written+done) / float64(totalBytes))
+				}
+			}, cancel)
+			written += n
+			if err != nil {
+				return err
+			}
+		}
+		return w.flush()
+	})
+	return written, err
+}
+
+// writeAtomic は、outPath + ".part" に書いてから outPath に置き換える。失敗・中止のときは .part を消す。
+// 仕様: docs/spec/cut-export.md
+func writeAtomic(outPath string, fn func(io.Writer) error) error {
 	tmp := outPath + ".part"
 	dst, err := os.Create(tmp)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	var written int64
-	fail := func(err error) (int64, error) {
+	if err := fn(dst); err != nil {
 		dst.Close()
 		os.Remove(tmp)
-		return written, err
-	}
-	var ats *atsTable
-	if outPSize == 192 && info.PSize == 188 {
-		ats = newATS(info)
-	}
-	// 1パケットを出力形式に変換して out に追加
-	conv := func(out []byte, raw []byte, pkt int64, base int64) []byte {
-		switch {
-		case outPSize == info.PSize:
-			return append(out, raw...)
-		case outPSize == 188: // 192 → 188: TP_extra_header を除去
-			return append(out, raw[info.Hdr:info.Hdr+188]...)
-		default: // 188 → 192: TP_extra_header(30bit ATS)を付加
-			v := uint32((ats.at(pkt) - base) & 0x3FFFFFFF)
-			out = append(out, byte(v>>24), byte(v>>16), byte(v>>8), byte(v))
-			return append(out, raw...)
-		}
-	}
-	buf := make([]byte, 8<<20)
-	var obuf []byte
-	for _, s := range segs {
-		st, e := s[0], s[1]
-		if e > info.Total {
-			e = info.Total
-		}
-		if e <= st {
-			continue
-		}
-		var base int64
-		if ats != nil {
-			base = ats.at(st)
-		}
-		raws, err := psiPackets(info, src, st)
-		if err != nil {
-			return fail(err)
-		}
-		for _, r := range raws {
-			obuf = conv(obuf[:0], r, st, base)
-			if _, err := dst.Write(obuf); err != nil {
-				return fail(err)
-			}
-		}
-		// 区間より前から始まっている PES（音声・字幕など）の残りのかけらは書き出さない。
-		// 各 PID は、区間に入って最初の payload_unit_start から書き出す。
-		// 仕様: docs/spec/bugs/001_partial-audio-at-cut-start.md#修正方針
-		var started [8192]bool
-		keep := func(p []byte) bool { // p は 188 バイトの TS パケット
-			pid := int(p[1]&0x1F)<<8 | int(p[2])
-			switch {
-			case started[pid]:
-				return true
-			case pid == 0 || pid == info.PMTPID || pid == 0x1FFF:
-				return true // PAT/PMT は先頭に入れ直したものと連続性カウンタをつなげてある。ヌルパケットはそのまま
-			case p[1]&0x40 != 0:
-				started[pid] = true
-				return true
-			}
-			return p[3]&0x10 == 0 // ペイロードの無いパケット（PCR だけ等）は残す
-		}
-		pos := info.Origin + st*int64(info.PSize)
-		cur := st
-		remain := (e - st) * int64(info.PSize)
-		for remain > 0 {
-			if cancel != nil && cancel() {
-				return fail(ErrCancel)
-			}
-			n := int64(len(buf))
-			if remain < n {
-				n = remain
-			}
-			rn, rerr := src.ReadAt(buf[:n], pos)
-			if rn > 0 {
-				np := rn / info.PSize
-				obuf = obuf[:0]
-				for k := 0; k < np; k++ {
-					raw := buf[k*info.PSize : (k+1)*info.PSize]
-					if keep(raw[info.Hdr:]) {
-						obuf = conv(obuf, raw, cur+int64(k), base)
-					}
-				}
-				if _, err := dst.Write(obuf); err != nil {
-					return fail(err)
-				}
-				rn = np * info.PSize
-				cur += int64(np)
-				pos += int64(rn)
-				remain -= int64(rn)
-				written += int64(rn)
-				if progress != nil {
-					progress(float64(written) / float64(totalBytes))
-				}
-			}
-			if rerr != nil && rn == 0 {
-				if rerr == io.EOF {
-					break
-				}
-				return fail(rerr)
-			}
-		}
+		return err
 	}
 	if err := dst.Close(); err != nil {
 		os.Remove(tmp)
-		return written, err
+		return err
 	}
 	if err := os.Rename(tmp, outPath); err != nil {
 		os.Remove(tmp)
-		return written, err
+		return err
+	}
+	return nil
+}
+
+// pktWriter は、元のパケットを出力形式（188 / 192 バイト）に包み直して書く。
+// 仕様: docs/spec/cut-export.md#出力形式
+type pktWriter struct {
+	info  *TSInfo
+	dst   io.Writer
+	psize int
+	ats   *atsTable
+	base  int64 // 区間の先頭の ATS（192 バイトで書くとき）
+	buf   []byte
+}
+
+func newPktWriter(info *TSInfo, dst io.Writer, outPSize int) *pktWriter {
+	if outPSize == 0 {
+		outPSize = info.PSize
+	}
+	w := &pktWriter{info: info, dst: dst, psize: outPSize}
+	if outPSize == 192 && info.PSize == 188 {
+		w.ats = newATS(info)
+	}
+	return w
+}
+
+// startSeg は、元のパケット番号 st から始まる区間を書き始める（192 バイトの ATS の起点を決める）。
+func (w *pktWriter) startSeg(st int64) {
+	if w.ats != nil {
+		w.base = w.ats.at(st)
+	}
+}
+
+// put は、188 バイトの TS パケット p を書く。pkt は、到着時刻を決める元のパケット番号。raw は元の形式のままのパケット（あれば）。
+func (w *pktWriter) put(p []byte, pkt int64, raw []byte) {
+	switch {
+	case w.psize == w.info.PSize && raw != nil:
+		w.buf = append(w.buf, raw...)
+	case w.psize == 188:
+		w.buf = append(w.buf, p[:188]...)
+	case w.ats != nil: // 188 → 192: TP_extra_header（30 ビットの ATS）を付ける
+		v := uint32((w.ats.at(pkt) - w.base) & 0x3FFFFFFF)
+		w.buf = append(w.buf, byte(v>>24), byte(v>>16), byte(v>>8), byte(v))
+		w.buf = append(w.buf, p[:188]...)
+	default: // 192 → 192 で、作ったパケット: 元の同じ位置の TP_extra_header を使う
+		w.buf = append(w.buf, raw[:w.info.Hdr]...)
+		w.buf = append(w.buf, p[:188]...)
+	}
+}
+
+func (w *pktWriter) flushIfLarge() error {
+	if len(w.buf) < 4<<20 {
+		return nil
+	}
+	return w.flush()
+}
+
+func (w *pktWriter) flush() error {
+	if len(w.buf) == 0 {
+		return nil
+	}
+	_, err := w.dst.Write(w.buf)
+	w.buf = w.buf[:0]
+	return err
+}
+
+// copySeg は、元のパケット [st, e) を無劣化で書く。done には、読んだバイト数を渡す。
+func (w *pktWriter) copySeg(src *os.File, st, e int64, done func(int64), cancel func() bool) (int64, error) {
+	info := w.info
+	e = min(e, info.Total)
+	if e <= st {
+		return 0, nil
+	}
+	w.startSeg(st)
+	raws, err := psiPackets(info, src, st)
+	if err != nil {
+		return 0, err
+	}
+	for _, r := range raws {
+		w.put(r[info.Hdr:], st, r)
+	}
+	// 区間より前から始まっている PES（音声・字幕など）の残りのかけらは書き出さない。
+	// 各 PID は、区間に入って最初の payload_unit_start から書き出す。
+	// 仕様: docs/spec/bugs/001_partial-audio-at-cut-start.md#修正方針
+	var started [8192]bool
+	keep := func(p []byte) bool { // p は 188 バイトの TS パケット
+		pid := int(p[1]&0x1F)<<8 | int(p[2])
+		switch {
+		case started[pid]:
+			return true
+		case pid == 0 || pid == info.PMTPID || pid == 0x1FFF:
+			return true // PAT/PMT は先頭に入れ直したものと連続性カウンタをつなげてある。ヌルパケットはそのまま
+		case p[1]&0x40 != 0:
+			started[pid] = true
+			return true
+		}
+		return p[3]&0x10 == 0 // ペイロードの無いパケット（PCR だけ等）は残す
+	}
+	buf := make([]byte, 8<<20)
+	pos := info.Origin + st*int64(info.PSize)
+	cur := st
+	remain := (e - st) * int64(info.PSize)
+	var written int64
+	for remain > 0 {
+		if cancel != nil && cancel() {
+			return written, ErrCancel
+		}
+		n := min(int64(len(buf)), remain)
+		rn, rerr := src.ReadAt(buf[:n], pos)
+		if rn > 0 {
+			np := rn / info.PSize
+			for k := 0; k < np; k++ {
+				raw := buf[k*info.PSize : (k+1)*info.PSize]
+				if keep(raw[info.Hdr:]) {
+					w.put(raw[info.Hdr:], cur+int64(k), raw)
+				}
+			}
+			if err := w.flush(); err != nil {
+				return written, err
+			}
+			rn = np * info.PSize
+			cur += int64(np)
+			pos += int64(rn)
+			remain -= int64(rn)
+			written += int64(rn)
+			if done != nil {
+				done(written)
+			}
+		}
+		if rerr != nil && rn == 0 {
+			if rerr == io.EOF {
+				break
+			}
+			return written, rerr
+		}
 	}
 	return written, nil
 }

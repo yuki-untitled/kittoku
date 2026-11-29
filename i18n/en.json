@@ -84,7 +84,7 @@
   "msg.register_class_failed": "Failed to register the window class",
   "msg.create_window_failed": "Could not create the window",
 
-  "cli.usage": "Usage:\n  kittoku-cli info FILE [--keyframes] [--json]\n  kittoku-cli cut FILE -o OUT --range START-END [--range …] [--remove] [--join]\n                  [--format same|ts|m2ts|mts] [--overwrite]\n  kittoku-cli cut [FILE] -o OUT --project FILE.ktk [--force] [--join] [--format …] [--overwrite]\n\nTimes are seconds (125.5) or h:mm:ss.mmm (0:02:05.500).\nCommon: --json (print results as JSON) --lang ja|en --quiet (no progress)",
+  "cli.usage": "Usage:\n  kittoku-cli info FILE [--keyframes] [--json]\n  kittoku-cli cut FILE -o OUT --range START-END [--range …] [--remove] [--join] [--smart]\n                  [--format same|ts|m2ts|mts] [--overwrite]\n  kittoku-cli cut [FILE] -o OUT --project FILE.ktk [--force] [--join] [--format …] [--overwrite]\n\nTimes are seconds (125.5) or h:mm:ss.mmm (0:02:05.500).\nWith --smart, only the edges are re-encoded so cuts are frame-accurate (needs ffmpeg).\nCommon: --json (print results as JSON) --lang ja|en --quiet (no progress)",
   "cli.error": "error: {0}",
   "cli.warning": "warning: {0}",
   "cli.err.unknown_command": "Unknown command: {0}",
@@ -112,5 +112,8 @@
   "cli.info.video": "Video: {0} (PID 0x{1})",
   "cli.info.duration": "Length: {0}",
   "cli.info.keyframes": "Keyframes: {0}",
-  "gui.unsupported_os": "The kittoku window is not available on this OS. Use kittoku-cli on the command line (kittoku-cli --help)"
+  "gui.unsupported_os": "The kittoku window is not available on this OS. Use kittoku-cli on the command line (kittoku-cli --help)",
+  "err.smart_codec": "Smart cut does not support {0} video yet",
+  "err.no_ffmpeg_smart": "Smart cut needs ffmpeg, but it was not found",
+  "cli.info.smart": "Smart cut: re-encoded {0} frames"
 }

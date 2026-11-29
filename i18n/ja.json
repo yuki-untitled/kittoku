@@ -84,7 +84,7 @@
   "msg.register_class_failed": "ウィンドウクラスの登録に失敗しました",
   "msg.create_window_failed": "ウィンドウを作成できません",
 
-  "cli.usage": "使い方:\n  kittoku-cli info FILE [--keyframes] [--json]\n  kittoku-cli cut FILE -o OUT --range 開始-終了 [--range …] [--remove] [--join]\n                  [--format same|ts|m2ts|mts] [--overwrite]\n  kittoku-cli cut [FILE] -o OUT --project FILE.ktk [--force] [--join] [--format …] [--overwrite]\n\n時刻は秒（125.5）または 時:分:秒.ミリ秒（0:02:05.500）で書けます。\n共通: --json（結果を JSON で出す） --lang ja|en --quiet（進捗を出さない）",
+  "cli.usage": "使い方:\n  kittoku-cli info FILE [--keyframes] [--json]\n  kittoku-cli cut FILE -o OUT --range 開始-終了 [--range …] [--remove] [--join] [--smart]\n                  [--format same|ts|m2ts|mts] [--overwrite]\n  kittoku-cli cut [FILE] -o OUT --project FILE.ktk [--force] [--join] [--format …] [--overwrite]\n\n時刻は秒（125.5）または 時:分:秒.ミリ秒（0:02:05.500）で書けます。\n--smart を付けると、端だけ作り直してフレーム単位で切ります（ffmpeg が必要）。\n共通: --json（結果を JSON で出す） --lang ja|en --quiet（進捗を出さない）",
   "cli.error": "エラー: {0}",
   "cli.warning": "警告: {0}",
   "cli.err.unknown_command": "不明なコマンドです: {0}",
@@ -112,5 +112,8 @@
   "cli.info.video": "映像: {0} (PID 0x{1})",
   "cli.info.duration": "長さ: {0}",
   "cli.info.keyframes": "キーフレーム: {0} 個",
-  "gui.unsupported_os": "この OS では kittoku の画面は使えません。コマンドラインでは kittoku-cli を使ってください（kittoku-cli --help）"
+  "gui.unsupported_os": "この OS では kittoku の画面は使えません。コマンドラインでは kittoku-cli を使ってください（kittoku-cli --help）",
+  "err.smart_codec": "スマートカットは、{0} の映像にはまだ対応していません",
+  "err.no_ffmpeg_smart": "スマートカットには ffmpeg が必要ですが、見つかりません",
+  "cli.info.smart": "スマートカット: 作り直した絵 {0} 枚"
 }

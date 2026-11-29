@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -202,7 +203,7 @@ func TestUsageErrors(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"nosuch"}, {"info", src, "--bogus"}, {"cut", src, "--range", "1-2"}, {"cut", src, "-o", "x.ts", "--range", "3-1"},
-		{"cut", src, "-o", "x.ts", "--range", "1-2", "--format", "mp4"}, {"info"}, {"cut", src, "-o", "x.ts", "--smart", "--range", "1-2"},
+		{"cut", src, "-o", "x.ts", "--range", "1-2", "--format", "mp4"}, {"info"},
 		{"cut", src, "-o", "x.ts", "--project", "p.ktk", "--range", "1-2"},
 	} {
 		if r := runCLI(t, nil, args...); r.code != 2 {
@@ -313,5 +314,54 @@ func TestProject(t *testing.T) {
 	}
 	if r := runCLI(t, nil, "cut", other, "--project", proj, "-o", out2, "--force"); r.code != 0 || !strings.Contains(r.stderr, "警告") {
 		t.Errorf("--force で終了コード %d: %s", r.code, r.stderr)
+	}
+}
+
+func TestSmartCut(t *testing.T) {
+	// 仕様: docs/spec/cli.md#cut-の指定
+	// 仕様: docs/spec/smart-cut.md#受入基準
+	src := testSource(t)
+	info, err := core.Scan(src, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fr, err := core.LoadFrames(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	cases := []struct {
+		name string
+		args []string
+		want int // フレーム数
+	}{
+		{"残す", []string{"--range", "1.1-2.3"}, fr.Nearest(2.3) - fr.Nearest(1.1)},
+		{"消す", []string{"--remove", "--range", "1.1-2.3", "--join"}, fr.Len() - (fr.Nearest(2.3) - fr.Nearest(1.1))},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			out := filepath.Join(dir, c.name+".ts")
+			r := runCLI(t, nil, append([]string{"cut", src, "-o", out, "--smart", "--json"}, c.args...)...)
+			if r.code != 0 {
+				t.Fatalf("終了コード %d: %s", r.code, r.stderr)
+			}
+			var v struct {
+				Outputs []struct {
+					Rebuilt *int `json:"rebuilt_frames"`
+				} `json:"outputs"`
+			}
+			if err := json.Unmarshal([]byte(r.stdout), &v); err != nil || len(v.Outputs) != 1 || v.Outputs[0].Rebuilt == nil || *v.Outputs[0].Rebuilt == 0 {
+				t.Errorf("結果が違う: %s", r.stdout)
+			}
+			o, _ := exec.Command("ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0",
+				"-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", out).Output()
+			if n, _ := strconv.Atoi(strings.TrimSpace(string(o))); n != c.want {
+				t.Errorf("フレーム数 %d、期待 %d", n, c.want)
+			}
+			e, _ := exec.Command("ffmpeg", "-v", "error", "-xerror", "-i", out, "-map", "0:v", "-f", "null", "-").CombinedOutput()
+			if n := strings.Count(string(e), "mpeg2video"); n > 0 {
+				t.Errorf("映像のデコードでエラーが %d 件", n)
+			}
+		})
 	}
 }
