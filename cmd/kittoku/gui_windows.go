@@ -225,10 +225,12 @@ const (
 	colorBtnFace   = 15
 	mbOK           = 0x0
 	mbYesNo        = 0x4
+	mbYesNoCancel  = 0x3
 	mbIconError    = 0x10
 	mbIconInfo     = 0x40
 	mbIconWarn     = 0x30
 	idYes          = 6
+	idNo           = 7
 	cwUseDefault   = 0x80000000
 
 	idOpen = 101 + iota
@@ -251,6 +253,8 @@ const (
 	idList
 	idProgress
 	idFormat
+	idModeKeep
+	idModeRemove
 )
 
 // 出力形式。psize: 0=元と同じ / 188=TS / 192=M2TS系(BDAV, AVCHD)
@@ -332,6 +336,8 @@ type App struct {
 	inB    int
 	outB   int
 	segs   [][2]int
+	// removeMode: true なら segs は「消す区間」。仕様: docs/spec/remove-mode.md#モード
+	removeMode bool
 
 	busy   bool
 	cancel atomic.Bool
@@ -411,6 +417,10 @@ func (a *App) createControls() {
 	a.btn[idRadioSep] = a.mk("BUTTON", "区間ごとに別ファイル", bsAutoRadio|wsGroup|wsTabStop, idRadioSep)
 	a.btn[idRadioJoin] = a.mk("BUTTON", "1ファイルに結合", bsAutoRadio, idRadioJoin)
 	sendMsg(a.btn[idRadioSep], bmSetCheck, 1, 0)
+	// 仕様: docs/spec/remove-mode.md#モード
+	a.btn[idModeKeep] = a.mk("BUTTON", "残す区間", bsAutoRadio|wsGroup|wsTabStop, idModeKeep)
+	a.btn[idModeRemove] = a.mk("BUTTON", "消す区間", bsAutoRadio, idModeRemove)
+	sendMsg(a.btn[idModeKeep], bmSetCheck, 1, 0)
 	a.lblFmt = a.mk("STATIC", "出力形式:", ssLeft|ssNoPrefix, 0)
 	a.cmbFmt = a.mk("COMBOBOX", "", cbsDropList|wsVScroll|wsTabStop, idFormat)
 	for _, it := range outFormats {
@@ -454,7 +464,9 @@ func (a *App) layout(w, h int) {
 	mv(a.btn[idDelSeg], w-m-S(92), y, S(92), S(30))
 	mv(a.btn[idClrSeg], w-m-S(92), y+S(36), S(92), S(30))
 	y -= S(24)
-	a.rcSel = RECT{int32(m), int32(y), int32(w - m), int32(y + S(22))}
+	a.rcSel = RECT{int32(m), int32(y), int32(w - m - S(220)), int32(y + S(22))}
+	mv(a.btn[idModeKeep], w-m-S(210), y, S(100), S(22))
+	mv(a.btn[idModeRemove], w-m-S(105), y, S(105), S(22))
 	y -= S(36)
 	// 操作ボタン行
 	x := m
@@ -572,8 +584,12 @@ func (a *App) draw(dc uintptr, w, h int) {
 	x0, x1, y0, y1 := a.tlGeom()
 	fillRect(dc, x0-1, y0-1, x1+1, y1+1, rgb(190, 190, 190))
 	fillRect(dc, x0, y0, x1, y1, rgb(232, 232, 232))
+	segColor := rgb(156, 199, 255)
+	if a.removeMode {
+		segColor = rgb(255, 150, 150) // 消す区間は赤系。仕様: docs/spec/remove-mode.md#モード
+	}
 	for _, sg := range a.segs {
-		fillRect(dc, a.tlX(a.bounds[sg[0]].T), y0, a.tlX(a.bounds[sg[1]].T)+1, y1, rgb(156, 199, 255))
+		fillRect(dc, a.tlX(a.bounds[sg[0]].T), y0, a.tlX(a.bounds[sg[1]].T)+1, y1, segColor)
 	}
 	ia, ib := a.tlX(a.bounds[a.inB].T), a.tlX(a.bounds[a.outB].T)
 	fillRect(dc, ia, y0, ib+1, y1, rgb(255, 210, 122))
@@ -601,6 +617,16 @@ func (a *App) draw(dc uintptr, w, h int) {
 	A0, B0 := a.bounds[a.inB], a.bounds[a.outB]
 	sel := fmt.Sprintf("選択範囲: %s → %s   (長さ %s / 約 %s)", core.FmtTime(A0.T), core.FmtTime(B0.T), core.FmtTime(B0.T-A0.T),
 		core.FmtSize((B0.Pkt-A0.Pkt)*int64(a.info.PSize)))
+	if a.removeMode {
+		// 仕様: docs/spec/remove-mode.md#表示
+		var dur float64
+		var pk int64
+		for _, r := range a.exportRanges() {
+			dur += a.bounds[r[1]].T - a.bounds[r[0]].T
+			pk += a.bounds[r[1]].Pkt - a.bounds[r[0]].Pkt
+		}
+		sel += fmt.Sprintf("    残る部分: 長さ %s / 約 %s", core.FmtTime(dur), core.FmtSize(pk*int64(a.info.PSize)))
+	}
 	drawText(dc, sel, a.rcSel, dtVCenter|dtSingleLine|dtEndEllipsis|dtNoPrefix)
 }
 
@@ -961,15 +987,15 @@ func (a *App) onExport() {
 		return
 	}
 	var ranges [][2]int64
-	if len(a.segs) > 0 {
-		for _, s := range a.segs {
-			ranges = append(ranges, [2]int64{a.bounds[s[0]].Pkt, a.bounds[s[1]].Pkt})
-		}
-	} else if a.outB > a.inB {
-		ranges = append(ranges, [2]int64{a.bounds[a.inB].Pkt, a.bounds[a.outB].Pkt})
+	for _, r := range a.exportRanges() {
+		ranges = append(ranges, [2]int64{a.bounds[r[0]].Pkt, a.bounds[r[1]].Pkt})
 	}
 	if len(ranges) == 0 {
-		msgBox(a.hwnd, "書き出す範囲がありません。開始/終了を設定してください。", mbIconWarn)
+		if a.removeMode {
+			msgBox(a.hwnd, "書き出す範囲がありません。", mbIconWarn)
+		} else {
+			msgBox(a.hwnd, "書き出す範囲がありません。開始/終了を設定してください。", mbIconWarn)
+		}
 		return
 	}
 	src := a.info.Path
@@ -1060,6 +1086,61 @@ func (a *App) onExport() {
 	}()
 }
 
+// exportRanges は、書き出す範囲をキーフレーム境界の番号の組で返す。
+// 区間リストが空なら、いまの選択範囲をリストの代わりに使う。
+// 「消す区間」モードでは、ファイル全体から消す区間を除いた残りを時刻順に返す。
+// 仕様: docs/spec/gui.md#書き出し
+// 仕様: docs/spec/remove-mode.md#書き出し
+func (a *App) exportRanges() [][2]int {
+	list := a.segs
+	if len(list) == 0 && a.outB > a.inB {
+		list = [][2]int{{a.inB, a.outB}}
+	}
+	if a.removeMode {
+		return core.Complement(list, 0, len(a.bounds)-1)
+	}
+	return list
+}
+
+// setMode は「残す区間」「消す区間」を切り替える。区間があれば、反転するか消すかを確かめる。
+// 仕様: docs/spec/remove-mode.md#モードの切り替え
+func (a *App) setMode(remove bool) {
+	check := func() {
+		k, r := uintptr(1), uintptr(0)
+		if a.removeMode {
+			k, r = 0, 1
+		}
+		sendMsg(a.btn[idModeKeep], bmSetCheck, k, 0)
+		sendMsg(a.btn[idModeRemove], bmSetCheck, r, 0)
+	}
+	if remove == a.removeMode || a.busy {
+		check()
+		return
+	}
+	if len(a.segs) > 0 && a.need() {
+		switch msgBox(a.hwnd, "書き出される内容が変わらないように、区間を反転して切り替えますか？\n\n"+
+			"はい: 反転する\nいいえ: 区間を消して切り替える\nキャンセル: 何もしない", mbYesNoCancel|mbIconWarn) {
+		case idYes:
+			a.segs = core.Complement(a.segs, 0, len(a.bounds)-1)
+		case idNo:
+			a.segs = nil
+		default:
+			check()
+			return
+		}
+	}
+	a.removeMode = remove
+	check()
+	// 書き出し方をモードの既定に選び直す（消す区間は結合、残す区間は別ファイル）
+	j := uintptr(0)
+	if remove {
+		j = 1
+	}
+	sendMsg(a.btn[idRadioJoin], bmSetCheck, j, 0)
+	sendMsg(a.btn[idRadioSep], bmSetCheck, 1-j, 0)
+	a.refreshList()
+}
+
 func sameFile(a, b string) bool {
 	x, e1 := os.Stat(a)
 	y, e2 := os.Stat(b)
@@ -1102,6 +1183,10 @@ func (a *App) onCommand(id int) {
 		a.onExport()
 	case idCancel:
 		a.cancel.Store(true)
+	case idModeKeep:
+		a.setMode(false)
+	case idModeRemove:
+		a.setMode(true)
 	}
 }
 
@@ -1160,7 +1245,7 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 		return 0
 	case wmCommand:
 		id := int(wp & 0xFFFF)
-		if id >= idOpen && id <= idCancel {
+		if id >= idOpen && id <= idCancel || id == idModeKeep || id == idModeRemove {
 			a.onCommand(id)
 			call(pSetFocus, hwnd) // ボタンにフォーカスを残さずキー操作を有効に保つ
 		}
