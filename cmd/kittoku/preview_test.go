@@ -3,10 +3,12 @@ package main
 import (
 	"bytes"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/yuki-untitled/kittoku/internal/sampletest"
 )
 
 // 仕様: docs/spec/bugs/000_preview-aspect-ratio.md#受入基準
@@ -69,25 +71,22 @@ func TestPreviewAspectSynthetic(t *testing.T) {
 	}
 }
 
-// 実際の録画（samples/clips）があれば、地デジ録画が 16:9 になることを確かめる。
+// 実際の録画があれば、表示 16:9 の録画のプレビューが 16:9 になることを確かめる。
+// 仕様: docs/spec/sample-tests.md
 func TestPreviewAspectSamples(t *testing.T) {
 	ff := needFFmpeg(t)
-	files, _ := filepath.Glob(filepath.Join("..", "..", "samples", "clips", "*.ts"))
-	if dir := os.Getenv("KITTOKU_SAMPLES"); dir != "" {
-		files, _ = filepath.Glob(filepath.Join(dir, "clips", "*.ts"))
-	}
-	if len(files) == 0 {
-		t.Skip("実際の録画のサンプルが無いため skip")
-	}
+	wide := sampletest.Filter(t, sampletest.List(t), "表示 16:9", func(s sampletest.Sample) bool {
+		return strings.Contains(s.Desc.Video, "16:9")
+	})
 	const wd = 640
-	for _, f := range files {
-		out, err := exec.Command(ff, previewArgs(f, 1, wd)...).Output()
+	for _, s := range wide {
+		out, err := exec.Command(ff, previewArgs(s.Path, 1, wd)...).Output()
 		if err != nil {
-			t.Errorf("%s: ffmpeg が失敗: %v", filepath.Base(f), err)
+			t.Errorf("%s: ffmpeg が失敗: %v", s.Name, err)
 			continue
 		}
 		if w, h := ppmSize(t, out); w != wd || h != wantHeight(wd, 16, 9) {
-			t.Errorf("%s: 静止画が %dx%d、期待は 16:9", filepath.Base(f), w, h)
+			t.Errorf("%s: 静止画が %dx%d、期待は 16:9", s.Name, w, h)
 		}
 	}
 }

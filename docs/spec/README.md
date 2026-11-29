@@ -17,7 +17,7 @@
 | [convert.md](convert.md) | MP4 への入れ替え・変換 | 含む | 未実装 |
 | [cm-detect.md](cm-detect.md) | CM の自動検出（手がかり選択式） | 未定 | 未実装 |
 | [release.md](release.md) | 配布（Windows / Mac、ffmpeg 同梱） | 含む | 未実装 |
-| [sample-tests.md](sample-tests.md) | 実際の録画を使うテスト（録画はリポジトリに入れない） | 含む | 未実装 |
+| [sample-tests.md](sample-tests.md) | 実際の録画を使うテスト（録画はリポジトリに入れない） | 含む | 実装済み（読み込み・切り出し・プレビューのテスト） |
 
 ## バグ
 | 仕様 | 内容 | 状態 |
