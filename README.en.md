@@ -63,14 +63,28 @@ Requires Go 1.24 or later. There are no external dependencies.
 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w" -o kittoku.exe ./cmd/kittoku
 ```
 
-On other operating systems, the build produces a command-line tool for testing (`kittoku --info FILE` / `kittoku --cut IN OUT START END [188|192]`).
+## Command-line tool (kittoku-cli)
+kittoku-cli cuts files without the window, for batch jobs and automation. It runs on Windows, macOS and Linux.
+
+```sh
+go build -o kittoku-cli ./cmd/kittoku-cli
+
+kittoku-cli info recording.ts
+kittoku-cli cut recording.ts -o program.ts --remove --range 0:12:30-0:14:00 --range 0:27:00-0:28:30
+kittoku-cli cut --project recording.ktk -o program.ts
+kittoku-cli --help
+```
+
+- `--range START-END` can be repeated. Add `--remove` to treat the ranges as parts to remove
+- `--json` prints results as JSON. Exit codes: 0 (success), 1 (error), 2 (invalid arguments), 130 (cancelled with Ctrl+C)
 
 ## Layout
 | Path | Contents |
 |---|---|
 | `core/` | TS parsing and lossless cutting (shared across operating systems) |
 | `i18n/` | Japanese and English text (shared by the Windows and Mac versions) |
-| `cmd/kittoku/` | Windows GUI, and a command-line tool for testing on other operating systems |
+| `cmd/kittoku/` | Windows GUI |
+| `cmd/kittoku-cli/` | Command-line tool |
 | `tools/mksyso.py` | Generates the Windows manifest (.syso) |
 | `docs/spec/` | Specifications (in Japanese) |
 

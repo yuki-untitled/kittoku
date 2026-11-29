@@ -63,14 +63,28 @@ Go 1.24 以降が必要です。外部ライブラリには依存していませ
 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w" -o kittoku.exe ./cmd/kittoku
 ```
 
-Windows 以外でビルドすると、動作確認用のコマンドライン版になります（`kittoku --info FILE` / `kittoku --cut IN OUT START END [188|192]`）。
+## コマンドライン版（kittoku-cli）
+画面を使わずに、まとめて・自動で切るためのコマンドです。Windows・macOS・Linux で動きます。
+
+```sh
+go build -o kittoku-cli ./cmd/kittoku-cli
+
+kittoku-cli info 録画.ts
+kittoku-cli cut 録画.ts -o 本編.ts --remove --range 0:12:30-0:14:00 --range 0:27:00-0:28:30
+kittoku-cli cut --project 録画.ktk -o 本編.ts
+kittoku-cli --help
+```
+
+- `--range 開始-終了` は何回でも書けます。`--remove` を付けると「消す区間」になります
+- `--json` で結果を JSON で出します。終了コードは 0（成功）・1（エラー）・2（指定の誤り）・130（Ctrl+C で中止）です
 
 ## 構成
 | パス | 内容 |
 |---|---|
 | `core/` | TS の解析と無劣化カット（OS 共通） |
 | `i18n/` | 日本語と英語の文言（Windows 版・Mac 版で共通） |
-| `cmd/kittoku/` | Windows 版 GUI と、それ以外の OS 向けの確認用 CLI |
+| `cmd/kittoku/` | Windows 版 GUI |
+| `cmd/kittoku-cli/` | コマンドライン版 |
 | `tools/mksyso.py` | Windows 用マニフェスト（.syso）の生成 |
 | `docs/spec/` | 仕様 |
 

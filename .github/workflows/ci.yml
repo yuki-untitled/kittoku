@@ -1,6 +1,8 @@
 # 仕様の受入基準の自動テストと、Windows 版のビルド確認。
 # 仕様: docs/spec/ts-input.md#受入基準
 # 仕様: docs/spec/cut-export.md#受入基準
+# 仕様: docs/spec/cli.md#受入基準
+# 仕様: docs/spec/i18n.md#受入基準
 name: CI
 
 on:
@@ -50,3 +52,25 @@ jobs:
         with:
           name: kittoku-windows-${{ matrix.arch }}
           path: dist/kittoku.exe
+
+  # 仕様: docs/spec/cli.md#配布（Windows・macOS・Linux 向けの単体のコマンド）
+  build-cli:
+    runs-on: ubuntu-latest
+    needs: test
+    strategy:
+      matrix:
+        os: [windows, darwin, linux]
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: build
+        run: |
+          ext=""; [ "${{ matrix.os }}" = windows ] && ext=".exe"
+          GOOS=${{ matrix.os }} GOARCH=${{ matrix.arch }} go build -trimpath -ldflags "-s -w" -o "dist/kittoku-cli$ext" ./cmd/kittoku-cli
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kittoku-cli-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/

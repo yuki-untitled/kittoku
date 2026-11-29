@@ -12,8 +12,6 @@ import (
 	"github.com/yuki-untitled/kittoku/i18n"
 )
 
-var pGetUserDefaultUILanguage = kernel32.NewProc("GetUserDefaultUILanguage")
-
 // langMenuTitle は言語メニューの見出し。読めない言語に切り替えても場所が分かるよう、両方を並べて固定する。
 // 仕様: docs/spec/i18n.md#切り替え
 const langMenuTitle = "言語 / Language"
@@ -78,12 +76,7 @@ func initLang() {
 	if l := loadSettings().Lang; l != "" && i18n.SetLang(l) {
 		return
 	}
-	const langJapanese = 0x11 // LANG_JAPANESE（言語 ID の下位 10 ビット）
-	if call(pGetUserDefaultUILanguage)&0x3FF == langJapanese {
-		i18n.SetLang("ja")
-	} else {
-		i18n.SetLang("en")
-	}
+	i18n.SetLang(i18n.DetectOS())
 }
 
 // setLanguage は言語を切り替え、選択を保存し、再起動せずに画面の文言を入れ替える。

@@ -53,7 +53,6 @@
 - 区間の扱いは [remove-mode.md](remove-mode.md)、スマートカットは [smart-cut.md](smart-cut.md)、CM 検出は [cm-detect.md](cm-detect.md)
 - CLI での利用は [cli.md](cli.md)
 - 自動保存は今回の範囲に含めない
-- 受入基準 7 は、正式な CLI（[cli.md](cli.md)）を作るときに満たす。それまでは GUI での保存・読み込みだけを対象とする
 
 ## 変更理由
 - なし: 長い録画の作業を中断・再開できるようにするための新機能として新規作成

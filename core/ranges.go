@@ -2,8 +2,8 @@ package core
 
 import "sort"
 
-// Pos は区間の端を表す値（キーフレーム境界の番号、またはパケット位置）。
-type Pos interface{ ~int | ~int64 }
+// Pos は区間の端を表す値（キーフレーム境界の番号、パケット位置、または秒）。
+type Pos interface{ ~int | ~int64 | ~float64 }
 
 // MergeRanges は区間を時刻順に並べ、重なる区間と隣り合う区間を 1 つにまとめる。
 // 長さが 0 以下の区間は捨てる。元のスライスは変更しない。

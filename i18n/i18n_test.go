@@ -44,14 +44,21 @@ func TestCatalogsMatch(t *testing.T) {
 }
 
 // ソースで使っている鍵がすべて文言の一覧にあり、使っていない鍵が一覧に残っていないこと。
-// 鍵は T("…") / Err("…") / Wrap(x, "…") と、出力形式・ボタンの表（"fmt.…" "btn.…" "radio.…"）で使う。
+// 鍵は、文言の一覧の鍵と同じ頭（"err." "cli." など）を持つ文字列として探す。
 func TestKeysUsed(t *testing.T) {
 	ja := Catalog("ja")
 	used := map[string]bool{}
-	call := regexp.MustCompile(`(?:\bT|\bErr|Wrap\([^,]+,)\(?\s*"([a-z_]+\.[a-z0-9_]+)"`)
-	table := regexp.MustCompile(`"((?:fmt|btn|radio)\.[a-z0-9_]+)"`)
+	prefixes := map[string]bool{}
+	for k := range ja {
+		prefixes[regexp.QuoteMeta(strings.SplitN(k, ".", 2)[0])] = true
+	}
+	var alt []string
+	for p := range prefixes {
+		alt = append(alt, p)
+	}
+	key := regexp.MustCompile(`"((?:` + strings.Join(alt, "|") + `)(?:\.[a-z0-9_]+)+)"`)
 	files, _ := filepath.Glob("../core/*.go")
-	more, _ := filepath.Glob("../cmd/kittoku/*.go")
+	more, _ := filepath.Glob("../cmd/*/*.go")
 	for _, f := range append(files, more...) {
 		if strings.HasSuffix(f, "_test.go") {
 			continue
@@ -60,12 +67,10 @@ func TestKeysUsed(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, re := range []*regexp.Regexp{call, table} {
-			for _, m := range re.FindAllStringSubmatch(string(d), -1) {
-				used[m[1]] = true
-				if _, ok := ja[m[1]]; !ok {
-					t.Errorf("%s: 文言の一覧に無い鍵 %q", filepath.Base(f), m[1])
-				}
+		for _, m := range key.FindAllStringSubmatch(string(d), -1) {
+			used[m[1]] = true
+			if _, ok := ja[m[1]]; !ok {
+				t.Errorf("%s: 文言の一覧に無い鍵 %q", filepath.Base(f), m[1])
 			}
 		}
 	}
