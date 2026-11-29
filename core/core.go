@@ -45,6 +45,7 @@ type TSInfo struct {
 	VideoPID  int
 	VideoType byte
 	PMTPID    int
+	PCRPID    int // PCR を運ぶ PID（映像と同じこともある）
 	Keyframes []KF
 	Duration  float64
 	Scrambled bool
@@ -451,7 +452,7 @@ func Scan(path string, progress func(float64), cancel func() bool) (*TSInfo, err
 	})
 	vpid, vt, ppid := cands[0].vpid, cands[0].vt, cands[0].ppid
 	pcrPID := pmtPCR[ppid]
-	info.VideoPID, info.VideoType, info.PMTPID = vpid, vt, ppid
+	info.VideoPID, info.VideoType, info.PMTPID, info.PCRPID = vpid, vt, ppid, pcrPID
 	info.psi = map[int][]psiEnt{0: nil, ppid: nil}
 
 	// ---- main scan ----

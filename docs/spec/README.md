@@ -13,7 +13,7 @@
 | [project-file.md](project-file.md) | 区間や設定の保存・読み込み | 含む | Windows・CLI で実装済み・自動テストあり |
 | [cli.md](cli.md) | コマンドライン版 | 含む | 実装済み・自動テストあり（`detect-cm`・`convert`・`--smart` は各機能と一緒に追加） |
 | [preview.md](preview.md) | プレビューとサムネイル一覧 | 含む | 一部実装済み（縦横比は修正済み。サムネイル一覧・インターレース対策は未実装） |
-| [smart-cut.md](smart-cut.md) | 端だけ再エンコードして、フレーム単位で切る | 含む | 未実装 |
+| [smart-cut.md](smart-cut.md) | 端だけ再エンコードして、フレーム単位で切る | 含む | 試作済み（地デジ MPEG-2 で受入基準 1〜7・9 を確認。画面・CLI は未実装） |
 | [convert.md](convert.md) | MP4 への入れ替え・変換 | 含む | 未実装 |
 | [cm-detect.md](cm-detect.md) | CM の自動検出（手がかり選択式） | 未定 | 未実装 |
 | [release.md](release.md) | 配布（Windows / Mac、ffmpeg 同梱） | 含む | 未実装 |
