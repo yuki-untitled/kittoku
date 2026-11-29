@@ -1,0 +1,211 @@
+package main
+
+// プロジェクトファイルの保存・読み込みと、「ファイル」メニュー（Windows 版）。
+// 仕様: docs/spec/project-file.md
+// 仕様: docs/spec/gui.md#メニュー
+
+import (
+	"path/filepath"
+	"strings"
+	"unsafe"
+
+	"github.com/yuki-untitled/kittoku/core"
+)
+
+var (
+	pCreateMenu      = user32.NewProc("CreateMenu")
+	pCreatePopupMenu = user32.NewProc("CreatePopupMenu")
+	pAppendMenuW     = user32.NewProc("AppendMenuW")
+	pSetMenu         = user32.NewProc("SetMenu")
+)
+
+const (
+	mfString    = 0x0
+	mfPopup     = 0x10
+	mfSeparator = 0x800
+	mbOKCancel  = 0x1
+	idOK        = 1
+	vkControl   = 0x11
+	vkShift     = 0x10
+)
+
+const projFilter = "kittoku プロジェクト (*.ktk)|*.ktk|すべてのファイル (*.*)|*.*"
+
+func (a *App) createMenu() {
+	file := call(pCreatePopupMenu)
+	add := func(id int, s string) {
+		call(pAppendMenuW, file, mfString, uintptr(id), uintptr(unsafe.Pointer(w16(s))))
+	}
+	add(idOpen, "ファイルを開く…\tCtrl+O")
+	add(idMenuOpenProj, "プロジェクトを開く…")
+	call(pAppendMenuW, file, mfSeparator, 0, 0)
+	add(idMenuSave, "プロジェクトを保存\tCtrl+S")
+	add(idMenuSaveAs, "名前を付けて保存…\tCtrl+Shift+S")
+	call(pAppendMenuW, file, mfSeparator, 0, 0)
+	add(idMenuExit, "終了")
+	bar := call(pCreateMenu)
+	call(pAppendMenuW, bar, mfPopup, file, uintptr(unsafe.Pointer(w16("ファイル(&F)"))))
+	call(pSetMenu, a.hwnd, bar)
+}
+
+// updateTitle は、プロジェクト（無ければ元ファイル）の名前と、未保存の印をタイトルに出す。
+func (a *App) updateTitle() {
+	name := ""
+	switch {
+	case a.projPath != "":
+		name = filepath.Base(a.projPath)
+	case a.info != nil:
+		name = filepath.Base(a.info.Path)
+	}
+	t := appName
+	if name != "" {
+		t = name + " - " + appName
+	}
+	if a.dirty {
+		t = "*" + t
+	}
+	setText(a.hwnd, t)
+}
+
+// markDirty は、モード・区間リスト・出力の設定が変わったときに呼ぶ。
+// 仕様: docs/spec/project-file.md#未保存の変更
+func (a *App) markDirty() {
+	if a.need() && !a.dirty {
+		a.dirty = true
+		a.updateTitle()
+	}
+}
+
+// confirmDiscard は、未保存の変更があれば保存するかを尋ねる。続けてよければ true。
+func (a *App) confirmDiscard() bool {
+	if !a.dirty || !a.need() {
+		return true
+	}
+	switch msgBox(a.hwnd, "区間や設定の変更が保存されていません。プロジェクトを保存しますか？\n\n"+
+		"はい: 保存する\nいいえ: 保存しない\nキャンセル: 戻る", mbYesNoCancel|mbIconWarn) {
+	case idYes:
+		return a.saveProject(false)
+	case idNo:
+		return true
+	}
+	return false
+}
+
+func (a *App) outFormatIndex() int {
+	fi := int(int32(sendMsg(a.cmbFmt, cbGetCurSel, 0, 0)))
+	if fi < 0 || fi >= len(outFormats) {
+		fi = 0
+	}
+	return fi
+}
+
+// saveProject は、いまの状態をプロジェクトに保存する。as なら保存先を必ず尋ねる。保存できたら true。
+// 仕様: docs/spec/project-file.md#保存
+func (a *App) saveProject(as bool) bool {
+	if !a.need() {
+		msgBox(a.hwnd, "保存する内容がありません。先にファイルを開いてください。", mbIconWarn)
+		return false
+	}
+	path := a.projPath
+	if as || path == "" {
+		src := a.info.Path
+		initial := filepath.Join(filepath.Dir(src), strings.TrimSuffix(filepath.Base(src), filepath.Ext(src))+core.ProjectExt)
+		if a.projPath != "" {
+			initial = a.projPath
+		}
+		path = fileDialog(a.hwnd, true, "プロジェクトを保存", projFilter, initial, strings.TrimPrefix(core.ProjectExt, "."))
+		if path == "" {
+			return false
+		}
+	}
+	p := &core.Project{
+		Mode:   core.ModeKeep,
+		Output: core.ProjectOutput{Format: outFormats[a.outFormatIndex()].id, Join: sendMsg(a.btn[idRadioJoin], bmGetCheck, 0, 0) == 1},
+	}
+	if a.removeMode {
+		p.Mode = core.ModeRemove
+	}
+	for _, s := range a.segs {
+		p.Segments = append(p.Segments, core.NewSegment(a.bounds, s[0], s[1]))
+	}
+	if err := core.SaveProject(path, a.info.Path, p); err != nil {
+		msgBox(a.hwnd, "プロジェクトを保存できませんでした:\n"+err.Error(), mbIconError)
+		return false
+	}
+	a.projPath, a.dirty = path, false
+	a.updateTitle()
+	return true
+}
+
+func (a *App) onOpenProject() {
+	if a.busy || !a.confirmDiscard() {
+		return
+	}
+	if p := fileDialog(a.hwnd, false, "プロジェクトを開く", projFilter, "", ""); p != "" {
+		a.openProject(p)
+	}
+}
+
+// openProject はプロジェクトを読み、元ファイルを開いて、区間と設定を戻す。
+// 仕様: docs/spec/project-file.md#読み込み
+func (a *App) openProject(proj string) {
+	if a.busy {
+		return
+	}
+	p, err := core.LoadProject(proj)
+	if err != nil {
+		msgBox(a.hwnd, err.Error(), mbIconError)
+		return
+	}
+	src := p.FindSource(proj)
+	relocated := false
+	if src == "" {
+		msgBox(a.hwnd, "元ファイルが見つかりません。元ファイルの場所を選んでください。\n\n"+p.Source.AbsPath, mbIconWarn)
+		src = fileDialog(a.hwnd, false, "元ファイルを選択", tsFilter, "", "")
+		if src == "" {
+			return
+		}
+		relocated = true
+	}
+	ok, err := p.SourceMatches(src)
+	if err != nil {
+		msgBox(a.hwnd, err.Error(), mbIconError)
+		return
+	}
+	if !ok && msgBox(a.hwnd, "元ファイルが保存時と異なります。区間の位置がずれている可能性があります。\n\n続けますか？",
+		mbOKCancel|mbIconWarn) != idOK {
+		return
+	}
+	a.openSource(src, func() {
+		a.segs = p.BoundaryRanges(a.bounds)
+		a.removeMode = p.Mode == core.ModeRemove
+		a.syncModeRadios()
+		j := uintptr(0)
+		if p.Output.Join {
+			j = 1
+		}
+		sendMsg(a.btn[idRadioJoin], bmSetCheck, j, 0)
+		sendMsg(a.btn[idRadioSep], bmSetCheck, 1-j, 0)
+		for i, f := range outFormats {
+			if f.id == p.Output.Format {
+				sendMsg(a.cmbFmt, cbSetCurSel, uintptr(i), 0)
+			}
+		}
+		a.projPath = proj
+		a.dirty = relocated // 元ファイルの場所を選び直したら、保存し直せるように未保存にする
+		a.refreshList()
+		a.updateTitle()
+	})
+}
+
+// openAny は、.ktk ならプロジェクトとして、それ以外は録画として開く（ドロップ・起動時の引数）。
+func (a *App) openAny(path string) {
+	if a.busy || !a.confirmDiscard() {
+		return
+	}
+	if strings.EqualFold(filepath.Ext(path), core.ProjectExt) {
+		a.openProject(path)
+		return
+	}
+	a.openPath(path)
+}

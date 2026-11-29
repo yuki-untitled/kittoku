@@ -26,7 +26,7 @@
 - `--join`: 複数の区間を1ファイルにつなげる。指定しなければ区間ごとに `OUT_001` のような連番で別ファイルにする
 - `--format same|ts|m2ts|mts`: 出力形式。既定は `same`
 - `--smart`: スマートカットでフレーム単位に切る（[smart-cut.md](smart-cut.md)）。指定しなければ、区間を外側のキーフレームに広げて切る
-- `--project FILE.kittoku`: プロジェクトファイルの区間と設定を使う（[project-file.md](project-file.md)）
+- `--project FILE.ktk`: プロジェクトファイルの区間と設定を使う（[project-file.md](project-file.md)）
 - `--overwrite`: 出力先が既にあれば上書きする。指定しなければ、既にある場合はエラーで止まる
 
 ### 共通の指定

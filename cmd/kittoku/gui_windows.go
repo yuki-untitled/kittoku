@@ -255,19 +255,27 @@ const (
 	idFormat
 	idModeKeep
 	idModeRemove
+	idMenuOpenProj
+	idMenuSave
+	idMenuSaveAs
+	idMenuExit
 )
 
 // 出力形式。psize: 0=元と同じ / 188=TS / 192=M2TS系(BDAV, AVCHD)
+// id はプロジェクトファイルと CLI で使う名前（docs/spec/cli.md の --format）。
 var outFormats = []struct {
 	label string
 	psize int
 	ext   string // "" = 元の拡張子のまま
+	id    string
 }{
-	{"元ファイルと同じ形式", 0, ""},
-	{"TS  (188バイト) .ts", 188, ".ts"},
-	{"M2TS  (192バイト) .m2ts", 192, ".m2ts"},
-	{"MTS / AVCHD  (192バイト) .mts", 192, ".mts"},
+	{"元ファイルと同じ形式", 0, "", "same"},
+	{"TS  (188バイト) .ts", 188, ".ts", "ts"},
+	{"M2TS  (192バイト) .m2ts", 192, ".m2ts", "m2ts"},
+	{"MTS / AVCHD  (192バイト) .mts", 192, ".mts", "mts"},
 }
+
+const tsFilter = "MPEG-TS / AVCHD (*.ts;*.mts;*.m2ts;*.m2t;*.trp;*.tp)|*.ts;*.mts;*.m2ts;*.m2t;*.trp;*.tp|すべてのファイル (*.*)|*.*"
 
 // 文字列UTF-16化(呼び出し中にGCされないよう直近256件を保持)
 var (
@@ -338,6 +346,9 @@ type App struct {
 	segs   [][2]int
 	// removeMode: true なら segs は「消す区間」。仕様: docs/spec/remove-mode.md#モード
 	removeMode bool
+	// projPath: 開いている / 保存したプロジェクト。dirty: 未保存の変更がある。仕様: docs/spec/project-file.md
+	projPath string
+	dirty    bool
 
 	busy   bool
 	cancel atomic.Bool
@@ -717,6 +728,7 @@ func (a *App) addSeg() {
 		return
 	}
 	a.segs = append(a.segs, [2]int{a.inB, a.outB})
+	a.markDirty()
 	a.refreshList()
 }
 
@@ -724,6 +736,7 @@ func (a *App) delSeg() {
 	i := int(int32(sendMsg(a.list, lbGetCurSel, 0, 0)))
 	if i >= 0 && i < len(a.segs) {
 		a.segs = append(a.segs[:i], a.segs[i+1:]...)
+		a.markDirty()
 		a.refreshList()
 	}
 }
@@ -753,10 +766,14 @@ func (a *App) setProgress(p float64) {
 // ------------------------------------------------------------------
 // ファイル読み込み
 // ------------------------------------------------------------------
-func (a *App) openPath(path string) {
+func (a *App) openPath(path string) { a.openSource(path, nil) }
+
+// openSource は録画を開く。開き終わったら after を呼ぶ（プロジェクトの区間と設定を戻すため）。
+func (a *App) openSource(path string, after func()) {
 	if a.busy {
 		return
 	}
+	a.projPath, a.dirty = "", false
 	a.setBusy(true)
 	a.cancel.Store(false)
 	a.info, a.bounds, a.segs, a.thumb = nil, nil, nil, nil
@@ -795,7 +812,10 @@ func (a *App) openPath(path string) {
 			}
 			setText(a.lblInfo, fmt.Sprintf("%s / 映像 %s (PID 0x%X) / 長さ %s / キーフレーム %d 個 / サイズ %s",
 				fm, info.CodecName(), info.VideoPID, core.FmtTime(info.Duration), len(info.Keyframes), core.FmtSize(sz)))
-			setText(a.hwnd, filepath.Base(path)+" - "+appName)
+			a.updateTitle()
+			if after != nil {
+				after()
+			}
 			a.goTo(0)
 		})
 	}()
@@ -972,8 +992,10 @@ func fileDialog(owner uintptr, save bool, title, filter, initial, defExt string)
 }
 
 func (a *App) onOpen() {
-	p := fileDialog(a.hwnd, false, "TS / M2TS ファイルを選択",
-		"MPEG-TS / AVCHD (*.ts;*.mts;*.m2ts;*.m2t;*.trp;*.tp)|*.ts;*.mts;*.m2ts;*.m2t;*.trp;*.tp|すべてのファイル (*.*)|*.*", "", "")
+	if a.busy || !a.confirmDiscard() {
+		return
+	}
+	p := fileDialog(a.hwnd, false, "TS / M2TS ファイルを選択", tsFilter, "", "")
 	if p != "" {
 		a.openPath(p)
 	}
@@ -1104,15 +1126,17 @@ func (a *App) exportRanges() [][2]int {
 
 // setMode は「残す区間」「消す区間」を切り替える。区間があれば、反転するか消すかを確かめる。
 // 仕様: docs/spec/remove-mode.md#モードの切り替え
-func (a *App) setMode(remove bool) {
-	check := func() {
-		k, r := uintptr(1), uintptr(0)
-		if a.removeMode {
-			k, r = 0, 1
-		}
-		sendMsg(a.btn[idModeKeep], bmSetCheck, k, 0)
-		sendMsg(a.btn[idModeRemove], bmSetCheck, r, 0)
+func (a *App) syncModeRadios() {
+	k, r := uintptr(1), uintptr(0)
+	if a.removeMode {
+		k, r = 0, 1
 	}
+	sendMsg(a.btn[idModeKeep], bmSetCheck, k, 0)
+	sendMsg(a.btn[idModeRemove], bmSetCheck, r, 0)
+}
+
+func (a *App) setMode(remove bool) {
+	check := a.syncModeRadios
 	if remove == a.removeMode || a.busy {
 		check()
 		return
@@ -1131,6 +1155,7 @@ func (a *App) setMode(remove bool) {
 	}
 	a.removeMode = remove
 	check()
+	a.markDirty()
 	// 書き出し方をモードの既定に選び直す（消す区間は結合、残す区間は別ファイル）
 	j := uintptr(0)
 	if remove {
@@ -1177,8 +1202,13 @@ func (a *App) onCommand(id int) {
 	case idDelSeg:
 		a.delSeg()
 	case idClrSeg:
+		if len(a.segs) > 0 {
+			a.markDirty()
+		}
 		a.segs = nil
 		a.refreshList()
+	case idRadioSep, idRadioJoin:
+		a.markDirty()
 	case idExport:
 		a.onExport()
 	case idCancel:
@@ -1187,12 +1217,30 @@ func (a *App) onCommand(id int) {
 		a.setMode(false)
 	case idModeRemove:
 		a.setMode(true)
+	case idMenuOpenProj:
+		a.onOpenProject()
+	case idMenuSave:
+		a.saveProject(false)
+	case idMenuSaveAs:
+		a.saveProject(true)
+	case idMenuExit:
+		call(pPostMessageW, a.hwnd, wmClose, 0, 0)
 	}
 }
 
 func keyDown(vk int) bool { return int16(call(pGetKeyState, uintptr(vk))) < 0 }
 
 func (a *App) onKey(vk uintptr) {
+	// 仕様: docs/spec/gui.md#メニュー
+	if keyDown(vkControl) {
+		switch vk {
+		case 'O':
+			a.onOpen()
+		case 'S':
+			a.saveProject(keyDown(vkShift))
+		}
+		return
+	}
 	n := 1
 	if keyDown(0x10) {
 		n = 10
@@ -1245,7 +1293,10 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 		return 0
 	case wmCommand:
 		id := int(wp & 0xFFFF)
-		if id >= idOpen && id <= idCancel || id == idModeKeep || id == idModeRemove {
+		if id == idFormat && wp>>16 == 1 { // CBN_SELCHANGE
+			a.markDirty()
+		}
+		if id >= idOpen && id <= idCancel || id >= idModeKeep && id <= idMenuExit {
 			a.onCommand(id)
 			call(pSetFocus, hwnd) // ボタンにフォーカスを残さずキー操作を有効に保つ
 		}
@@ -1292,7 +1343,7 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 		n := call(pDragQueryFileW, wp, 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
 		call(pDragFinish, wp)
 		if n > 0 {
-			a.openPath(syscall.UTF16ToString(buf))
+			a.openAny(syscall.UTF16ToString(buf))
 		}
 		return 0
 	case wmApp:
@@ -1305,6 +1356,9 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 			}
 		}
 	case wmClose:
+		if !a.confirmDiscard() { // 仕様: docs/spec/project-file.md#未保存の変更
+			return 0
+		}
 		if a.busy {
 			a.cancel.Store(true)
 			time.Sleep(400 * time.Millisecond) // .part の後始末を待つ
@@ -1353,6 +1407,7 @@ func main() {
 		return
 	}
 	a.createControls()
+	a.createMenu()
 	a.ready = true
 	var rc RECT
 	call(pGetClientRect, a.hwnd, uintptr(unsafe.Pointer(&rc)))
@@ -1362,7 +1417,7 @@ func main() {
 	call(pSetFocus, a.hwnd)
 
 	if len(os.Args) > 1 {
-		a.openPath(os.Args[1])
+		a.openAny(os.Args[1])
 	}
 
 	var m MSG
