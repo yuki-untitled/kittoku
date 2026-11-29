@@ -1,0 +1,1288 @@
+//go:build windows
+
+// Windows 版 GUI。
+// 仕様: docs/spec/gui.md
+package main
+
+import (
+	"context"
+	"fmt"
+	"github.com/yuki-untitled/kittoku/core"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"time"
+	"unicode/utf16"
+	"unsafe"
+)
+
+const appName = "kittoku"
+
+// ------------------------------------------------------------------
+// Win32 バインディング(標準ライブラリ syscall のみ使用)
+// ------------------------------------------------------------------
+var (
+	user32   = syscall.NewLazyDLL("user32.dll")
+	gdi32    = syscall.NewLazyDLL("gdi32.dll")
+	kernel32 = syscall.NewLazyDLL("kernel32.dll")
+	comctl32 = syscall.NewLazyDLL("comctl32.dll")
+	comdlg32 = syscall.NewLazyDLL("comdlg32.dll")
+	shell32  = syscall.NewLazyDLL("shell32.dll")
+
+	pRegisterClassExW    = user32.NewProc("RegisterClassExW")
+	pCreateWindowExW     = user32.NewProc("CreateWindowExW")
+	pDefWindowProcW      = user32.NewProc("DefWindowProcW")
+	pGetMessageW         = user32.NewProc("GetMessageW")
+	pTranslateMessage    = user32.NewProc("TranslateMessage")
+	pDispatchMessageW    = user32.NewProc("DispatchMessageW")
+	pPostQuitMessage     = user32.NewProc("PostQuitMessage")
+	pPostMessageW        = user32.NewProc("PostMessageW")
+	pSendMessageW        = user32.NewProc("SendMessageW")
+	pMoveWindow          = user32.NewProc("MoveWindow")
+	pSetWindowTextW      = user32.NewProc("SetWindowTextW")
+	pGetClientRect       = user32.NewProc("GetClientRect")
+	pBeginPaint          = user32.NewProc("BeginPaint")
+	pEndPaint            = user32.NewProc("EndPaint")
+	pInvalidateRect      = user32.NewProc("InvalidateRect")
+	pFillRect            = user32.NewProc("FillRect")
+	pDrawTextW           = user32.NewProc("DrawTextW")
+	pSetTimer            = user32.NewProc("SetTimer")
+	pKillTimer           = user32.NewProc("KillTimer")
+	pSetCapture          = user32.NewProc("SetCapture")
+	pReleaseCapture      = user32.NewProc("ReleaseCapture")
+	pSetFocus            = user32.NewProc("SetFocus")
+	pMessageBoxW         = user32.NewProc("MessageBoxW")
+	pLoadCursorW         = user32.NewProc("LoadCursorW")
+	pShowWindow          = user32.NewProc("ShowWindow")
+	pUpdateWindow        = user32.NewProc("UpdateWindow")
+	pGetKeyState         = user32.NewProc("GetKeyState")
+	pEnableWindow        = user32.NewProc("EnableWindow")
+	pGetDC               = user32.NewProc("GetDC")
+	pReleaseDC           = user32.NewProc("ReleaseDC")
+	pGetSysColor         = user32.NewProc("GetSysColor")
+	pSetWindowPos        = user32.NewProc("SetWindowPos")
+	pDestroyWindow       = user32.NewProc("DestroyWindow")
+	pSetProcessDPIAware  = user32.NewProc("SetProcessDPIAware")
+	pCreateCompatibleDC  = gdi32.NewProc("CreateCompatibleDC")
+	pCreateCompatibleBmp = gdi32.NewProc("CreateCompatibleBitmap")
+	pSelectObject        = gdi32.NewProc("SelectObject")
+	pDeleteObject        = gdi32.NewProc("DeleteObject")
+	pDeleteDC            = gdi32.NewProc("DeleteDC")
+	pBitBlt              = gdi32.NewProc("BitBlt")
+	pCreateSolidBrush    = gdi32.NewProc("CreateSolidBrush")
+	pSetBkMode           = gdi32.NewProc("SetBkMode")
+	pSetTextColor        = gdi32.NewProc("SetTextColor")
+	pCreateFontW         = gdi32.NewProc("CreateFontW")
+	pGetDeviceCaps       = gdi32.NewProc("GetDeviceCaps")
+	pStretchDIBits       = gdi32.NewProc("StretchDIBits")
+	pSetStretchBltMode   = gdi32.NewProc("SetStretchBltMode")
+	pGetModuleHandleW    = kernel32.NewProc("GetModuleHandleW")
+	pInitCommonControls  = comctl32.NewProc("InitCommonControlsEx")
+	pGetOpenFileNameW    = comdlg32.NewProc("GetOpenFileNameW")
+	pGetSaveFileNameW    = comdlg32.NewProc("GetSaveFileNameW")
+	pDragQueryFileW      = shell32.NewProc("DragQueryFileW")
+	pDragFinish          = shell32.NewProc("DragFinish")
+	pShellExecuteW       = shell32.NewProc("ShellExecuteW")
+)
+
+// uintptrescapes により、引数中の unsafe.Pointer→uintptr 変換先がGCで解放/移動されない。
+//
+//go:uintptrescapes
+func call(p *syscall.LazyProc, a ...uintptr) uintptr {
+	r, _, _ := p.Call(a...)
+	return r
+}
+
+type RECT struct{ Left, Top, Right, Bottom int32 }
+type POINT struct{ X, Y int32 }
+type MSG struct {
+	Hwnd    uintptr
+	Message uint32
+	WParam  uintptr
+	LParam  uintptr
+	Time    uint32
+	Pt      POINT
+}
+type PAINTSTRUCT struct {
+	Hdc         uintptr
+	FErase      int32
+	RcPaint     RECT
+	FRestore    int32
+	FIncUpdate  int32
+	RgbReserved [32]byte
+}
+type WNDCLASSEXW struct {
+	CbSize        uint32
+	Style         uint32
+	LpfnWndProc   uintptr
+	CbClsExtra    int32
+	CbWndExtra    int32
+	HInstance     uintptr
+	HIcon         uintptr
+	HCursor       uintptr
+	HbrBackground uintptr
+	LpszMenuName  *uint16
+	LpszClassName *uint16
+	HIconSm       uintptr
+}
+type INITCOMMONCONTROLSEX struct{ Size, ICC uint32 }
+type BITMAPINFOHEADER struct {
+	Size          uint32
+	Width, Height int32
+	Planes        uint16
+	BitCount      uint16
+	Compression   uint32
+	SizeImage     uint32
+	XPels, YPels  int32
+	ClrUsed       uint32
+	ClrImportant  uint32
+}
+type OPENFILENAMEW struct {
+	LStructSize       uint32
+	HwndOwner         uintptr
+	HInstance         uintptr
+	LpstrFilter       *uint16
+	LpstrCustomFilter *uint16
+	NMaxCustFilter    uint32
+	NFilterIndex      uint32
+	LpstrFile         *uint16
+	NMaxFile          uint32
+	LpstrFileTitle    *uint16
+	NMaxFileTitle     uint32
+	LpstrInitialDir   *uint16
+	LpstrTitle        *uint16
+	Flags             uint32
+	NFileOffset       uint16
+	NFileExtension    uint16
+	LpstrDefExt       *uint16
+	LCustData         uintptr
+	LpfnHook          uintptr
+	LpTemplateName    *uint16
+	PvReserved        uintptr
+	DwReserved        uint32
+	FlagsEx           uint32
+}
+
+const (
+	wmSize         = 0x0005
+	wmClose        = 0x0010
+	wmDestroy      = 0x0002
+	wmPaint        = 0x000F
+	wmEraseBkgnd   = 0x0014
+	wmGetMinMax    = 0x0024
+	wmSetFont      = 0x0030
+	wmKeyDown      = 0x0100
+	wmCommand      = 0x0111
+	wmTimer        = 0x0113
+	wmMouseMove    = 0x0200
+	wmLButtonDown  = 0x0201
+	wmLButtonUp    = 0x0202
+	wmMouseWheel   = 0x020A
+	wmDropFiles    = 0x0233
+	wmDpiChanged   = 0x02E0
+	wmApp          = 0x8000
+	wsOverlapped   = 0x00CF0000
+	wsClipChild    = 0x02000000
+	wsClipSibling  = 0x04000000
+	wsVisible      = 0x10000000
+	wsChild        = 0x40000000
+	wsTabStop      = 0x00010000
+	wsGroup        = 0x00020000
+	wsBorder       = 0x00800000
+	wsVScroll      = 0x00200000
+	wsExAcceptFile = 0x00000010
+	bsPush         = 0x0
+	bsAutoRadio    = 0x9
+	ssLeft         = 0x0
+	ssNoPrefix     = 0x80
+	ssEndEllipsis  = 0x4000
+	lbsNoIntHeight = 0x0100
+	bmGetCheck     = 0x00F0
+	bmSetCheck     = 0x00F1
+	lbAddString    = 0x0180
+	lbDeleteString = 0x0182
+	lbResetContent = 0x0184
+	lbGetCurSel    = 0x0188
+	lbSetCurSel    = 0x0186
+	cbAddString    = 0x0143
+	cbGetCurSel    = 0x0147
+	cbSetCurSel    = 0x014E
+	cbsDropList    = 0x0003
+	pbmSetRange32  = 0x0406
+	pbmSetPos      = 0x0402
+	srcCopy        = 0x00CC0020
+	idcArrow       = 32512
+	swShowNormal   = 1
+	dtCenter       = 0x1
+	dtVCenter      = 0x4
+	dtSingleLine   = 0x20
+	dtEndEllipsis  = 0x8000
+	dtNoPrefix     = 0x800
+	colorBtnFace   = 15
+	mbOK           = 0x0
+	mbYesNo        = 0x4
+	mbIconError    = 0x10
+	mbIconInfo     = 0x40
+	mbIconWarn     = 0x30
+	idYes          = 6
+	cwUseDefault   = 0x80000000
+
+	idOpen = 101 + iota
+	idFirst
+	idBack10
+	idPrev
+	idNext
+	idFwd10
+	idLast
+	idSetIn
+	idSetOut
+	idAddSeg
+	idPlayer
+	idDelSeg
+	idClrSeg
+	idRadioSep
+	idRadioJoin
+	idExport
+	idCancel
+	idList
+	idProgress
+	idFormat
+)
+
+// 出力形式。psize: 0=元と同じ / 188=TS / 192=M2TS系(BDAV, AVCHD)
+var outFormats = []struct {
+	label string
+	psize int
+	ext   string // "" = 元の拡張子のまま
+}{
+	{"元ファイルと同じ形式", 0, ""},
+	{"TS  (188バイト) .ts", 188, ".ts"},
+	{"M2TS  (192バイト) .m2ts", 192, ".m2ts"},
+	{"MTS / AVCHD  (192バイト) .mts", 192, ".mts"},
+}
+
+// 文字列UTF-16化(呼び出し中にGCされないよう直近256件を保持)
+var (
+	strKeep [256]*uint16
+	strIdx  int
+)
+
+func w16(s string) *uint16 {
+	p, err := syscall.UTF16PtrFromString(strings.ReplaceAll(s, "\x00", ""))
+	if err != nil {
+		p, _ = syscall.UTF16PtrFromString("?")
+	}
+	strKeep[strIdx%len(strKeep)] = p
+	strIdx++
+	return p
+}
+
+func rgb(r, g, b int) uintptr { return uintptr(r | g<<8 | b<<16) }
+
+func sendMsg(h uintptr, m uint32, w, l uintptr) uintptr {
+	return call(pSendMessageW, h, uintptr(m), w, l)
+}
+
+func setText(h uintptr, s string) { call(pSetWindowTextW, h, uintptr(unsafe.Pointer(w16(s)))) }
+
+func msgBox(owner uintptr, text string, flags uintptr) int {
+	return int(call(pMessageBoxW, owner, uintptr(unsafe.Pointer(w16(text))), uintptr(unsafe.Pointer(w16(appName))), flags))
+}
+
+func fillRect(dc uintptr, l, t, r, b int, color uintptr) {
+	br := call(pCreateSolidBrush, color)
+	rc := RECT{int32(l), int32(t), int32(r), int32(b)}
+	call(pFillRect, dc, uintptr(unsafe.Pointer(&rc)), br)
+	call(pDeleteObject, br)
+}
+
+func drawText(dc uintptr, s string, rc RECT, flags uintptr) {
+	u := utf16.Encode([]rune(s))
+	u = append(u, 0)
+	call(pDrawTextW, dc, uintptr(unsafe.Pointer(&u[0])), ^uintptr(0), uintptr(unsafe.Pointer(&rc)), flags)
+}
+
+// ------------------------------------------------------------------
+// アプリ状態
+// ------------------------------------------------------------------
+type thumbImg struct {
+	w, h int
+	bgr  []byte // top-down, 24bit, 行4バイト整列
+}
+
+type App struct {
+	hwnd    uintptr
+	dpi     int
+	font    uintptr
+	fontBig uintptr
+
+	btn                               map[int]uintptr
+	lblFile, lblInfo, lblStatus, pbar uintptr
+	list                              uintptr
+	lblFmt, cmbFmt                    uintptr
+	rcPreview, rcPos, rcTL, rcSel     RECT
+
+	info   *core.TSInfo
+	bounds []core.KF
+	cur    int
+	inB    int
+	outB   int
+	segs   [][2]int
+
+	busy   bool
+	cancel atomic.Bool
+
+	ffmpeg    string
+	thumb     *thumbImg
+	thumbSeq  int
+	dragging  bool
+	ready     bool
+	q         chan func()
+	lastPBPos int
+}
+
+var A = &App{q: make(chan func(), 1024), btn: map[int]uintptr{}}
+
+func (a *App) S(v int) int { return v * a.dpi / 96 }
+
+func (a *App) post(f func()) {
+	a.q <- f
+	call(pPostMessageW, a.hwnd, wmApp, 0, 0)
+}
+
+func (a *App) mk(class, text string, style uint32, id int) uintptr {
+	h := call(pCreateWindowExW, 0,
+		uintptr(unsafe.Pointer(w16(class))), uintptr(unsafe.Pointer(w16(text))),
+		uintptr(style|wsChild|wsVisible), 0, 0, 10, 10, a.hwnd, uintptr(id), 0, 0)
+	if a.font != 0 {
+		sendMsg(h, wmSetFont, a.font, 1)
+	}
+	return h
+}
+
+func (a *App) makeFonts() {
+	if a.font != 0 {
+		call(pDeleteObject, a.font)
+		call(pDeleteObject, a.fontBig)
+	}
+	mk := func(pt int, weight int) uintptr {
+		return call(pCreateFontW, uintptr(-(pt * a.dpi / 72)), 0, 0, 0, uintptr(weight), 0, 0, 0,
+			1, 0, 0, 5, 0, uintptr(unsafe.Pointer(w16("Yu Gothic UI"))))
+	}
+	a.font = mk(9, 400)
+	a.fontBig = mk(13, 700)
+	if a.ready {
+		sendMsg(a.lblFile, wmSetFont, a.font, 1)
+		for _, h := range a.allControls() {
+			sendMsg(h, wmSetFont, a.font, 1)
+		}
+	}
+}
+
+func (a *App) allControls() []uintptr {
+	hs := []uintptr{a.lblFile, a.lblInfo, a.lblStatus, a.list, a.lblFmt, a.cmbFmt}
+	for _, h := range a.btn {
+		hs = append(hs, h)
+	}
+	return hs
+}
+
+func (a *App) createControls() {
+	a.btn[idOpen] = a.mk("BUTTON", "ファイルを開く…", bsPush|wsTabStop, idOpen)
+	a.lblFile = a.mk("STATIC", "(未選択)  .ts / .m2ts を開く、またはここにドラッグ&ドロップ", ssLeft|ssNoPrefix|ssEndEllipsis, 0)
+	a.lblInfo = a.mk("STATIC", "", ssLeft|ssNoPrefix|ssEndEllipsis, 0)
+	labels := []struct {
+		id  int
+		txt string
+	}{
+		{idFirst, "先頭"}, {idBack10, "−10"}, {idPrev, "前のKF"}, {idNext, "次のKF"}, {idFwd10, "+10"}, {idLast, "末尾"},
+		{idSetIn, "開始に設定 (I)"}, {idSetOut, "終了に設定 (O)"}, {idAddSeg, "区間を追加 (A)"}, {idPlayer, "外部プレーヤーで確認"},
+		{idDelSeg, "選択を削除"}, {idClrSeg, "全クリア"},
+		{idExport, "書き出し"}, {idCancel, "中止"},
+	}
+	for _, l := range labels {
+		a.btn[l.id] = a.mk("BUTTON", l.txt, bsPush|wsTabStop, l.id)
+	}
+	a.list = a.mk("LISTBOX", "", wsBorder|wsVScroll|lbsNoIntHeight, idList)
+	a.btn[idRadioSep] = a.mk("BUTTON", "区間ごとに別ファイル", bsAutoRadio|wsGroup|wsTabStop, idRadioSep)
+	a.btn[idRadioJoin] = a.mk("BUTTON", "1ファイルに結合", bsAutoRadio, idRadioJoin)
+	sendMsg(a.btn[idRadioSep], bmSetCheck, 1, 0)
+	a.lblFmt = a.mk("STATIC", "出力形式:", ssLeft|ssNoPrefix, 0)
+	a.cmbFmt = a.mk("COMBOBOX", "", cbsDropList|wsVScroll|wsTabStop, idFormat)
+	for _, it := range outFormats {
+		call(pSendMessageW, a.cmbFmt, cbAddString, 0, uintptr(unsafe.Pointer(w16(it.label))))
+	}
+	sendMsg(a.cmbFmt, cbSetCurSel, 0, 0)
+	a.pbar = a.mk("msctls_progress32", "", 0, idProgress)
+	sendMsg(a.pbar, pbmSetRange32, 0, 1000)
+	a.lblStatus = a.mk("STATIC", "再エンコードなし。TSパケットをそのままコピーします。カット位置は映像キーフレームに吸着します。",
+		ssLeft|ssNoPrefix|ssEndEllipsis, 0)
+	call(pEnableWindow, a.btn[idCancel], 0)
+}
+
+func (a *App) layout(w, h int) {
+	if !a.ready {
+		return
+	}
+	S := a.S
+	m := S(10)
+	mv := func(hd uintptr, x, y, ww, hh int) {
+		call(pMoveWindow, hd, uintptr(x), uintptr(y), uintptr(ww), uintptr(hh), 1)
+	}
+	mv(a.btn[idOpen], m, S(8), S(130), S(30))
+	mv(a.lblFile, m+S(140), S(14), w-2*m-S(140), S(22))
+	mv(a.lblInfo, m, S(42), w-2*m, S(20))
+
+	y := h - S(8)
+	y -= S(20)
+	mv(a.lblStatus, m, y, w-2*m, S(20))
+	y -= S(18)
+	mv(a.pbar, m, y, w-2*m, S(14))
+	y -= S(34)
+	mv(a.btn[idExport], w-m-S(110), y, S(110), S(30))
+	mv(a.btn[idCancel], w-m-S(110)-S(80), y, S(70), S(30))
+	mv(a.btn[idRadioSep], m, y+S(4), S(170), S(24))
+	mv(a.btn[idRadioJoin], m+S(180), y+S(4), S(150), S(24))
+	mv(a.lblFmt, m+S(350), y+S(8), S(70), S(22))
+	mv(a.cmbFmt, m+S(424), y+S(3), S(300), S(240))
+	y -= S(100)
+	mv(a.list, m, y, w-2*m-S(100), S(96))
+	mv(a.btn[idDelSeg], w-m-S(92), y, S(92), S(30))
+	mv(a.btn[idClrSeg], w-m-S(92), y+S(36), S(92), S(30))
+	y -= S(24)
+	a.rcSel = RECT{int32(m), int32(y), int32(w - m), int32(y + S(22))}
+	y -= S(36)
+	// 操作ボタン行
+	x := m
+	for _, id := range []int{idFirst, idBack10, idPrev, idNext, idFwd10, idLast} {
+		mv(a.btn[id], x, y, S(62), S(30))
+		x += S(66)
+	}
+	x += S(14)
+	for _, id := range []int{idSetIn, idSetOut, idAddSeg} {
+		mv(a.btn[id], x, y, S(118), S(30))
+		x += S(122)
+	}
+	mv(a.btn[idPlayer], w-m-S(170), y, S(170), S(30))
+	y -= S(68)
+	a.rcTL = RECT{int32(m), int32(y), int32(w - m), int32(y + S(64))}
+	y -= S(34)
+	a.rcPos = RECT{int32(m), int32(y), int32(w - m), int32(y + S(32))}
+	top := S(68)
+	a.rcPreview = RECT{int32(m), int32(top), int32(w - m), int32(y - S(4))}
+	if a.rcPreview.Bottom < a.rcPreview.Top+int32(S(60)) {
+		a.rcPreview.Bottom = a.rcPreview.Top + int32(S(60))
+	}
+	a.invalidate()
+}
+
+func (a *App) invalidate() { call(pInvalidateRect, a.hwnd, 0, 0) }
+
+// ------------------------------------------------------------------
+// 描画
+// ------------------------------------------------------------------
+func (a *App) paint() {
+	var ps PAINTSTRUCT
+	hdc := call(pBeginPaint, a.hwnd, uintptr(unsafe.Pointer(&ps)))
+	var rc RECT
+	call(pGetClientRect, a.hwnd, uintptr(unsafe.Pointer(&rc)))
+	w, h := int(rc.Right), int(rc.Bottom)
+	if w > 0 && h > 0 {
+		mdc := call(pCreateCompatibleDC, hdc)
+		bmp := call(pCreateCompatibleBmp, hdc, uintptr(w), uintptr(h))
+		old := call(pSelectObject, mdc, bmp)
+		a.draw(mdc, w, h)
+		call(pBitBlt, hdc, 0, 0, uintptr(w), uintptr(h), mdc, 0, 0, srcCopy)
+		call(pSelectObject, mdc, old)
+		call(pDeleteObject, bmp)
+		call(pDeleteDC, mdc)
+	}
+	call(pEndPaint, a.hwnd, uintptr(unsafe.Pointer(&ps)))
+}
+
+func (a *App) tlGeom() (x0, x1, y0, y1 int) {
+	S := a.S
+	return int(a.rcTL.Left) + S(8), int(a.rcTL.Right) - S(8), int(a.rcTL.Top) + S(14), int(a.rcTL.Bottom) - S(14)
+}
+
+func (a *App) tlX(t float64) int {
+	x0, x1, _, _ := a.tlGeom()
+	d := a.info.Duration
+	if d < 0.001 {
+		d = 0.001
+	}
+	return x0 + int(t/d*float64(x1-x0))
+}
+
+func (a *App) draw(dc uintptr, w, h int) {
+	S := a.S
+	fillRect(dc, 0, 0, w, h, uintptr(call(pGetSysColor, colorBtnFace)))
+	call(pSetBkMode, dc, 1)
+
+	// プレビュー
+	p := a.rcPreview
+	fillRect(dc, int(p.Left), int(p.Top), int(p.Right), int(p.Bottom), rgb(17, 17, 17))
+	pw, ph := int(p.Right-p.Left), int(p.Bottom-p.Top)
+	if a.thumb != nil && a.thumb.w > 0 {
+		sc := float64(pw) / float64(a.thumb.w)
+		if s2 := float64(ph) / float64(a.thumb.h); s2 < sc {
+			sc = s2
+		}
+		dw, dh := int(float64(a.thumb.w)*sc), int(float64(a.thumb.h)*sc)
+		bi := BITMAPINFOHEADER{Size: 40, Width: int32(a.thumb.w), Height: -int32(a.thumb.h), Planes: 1, BitCount: 24}
+		call(pSetStretchBltMode, dc, 4)
+		call(pStretchDIBits, dc, uintptr(int(p.Left)+(pw-dw)/2), uintptr(int(p.Top)+(ph-dh)/2), uintptr(dw), uintptr(dh),
+			0, 0, uintptr(a.thumb.w), uintptr(a.thumb.h),
+			uintptr(unsafe.Pointer(&a.thumb.bgr[0])), uintptr(unsafe.Pointer(&bi)), 0, srcCopy)
+	} else {
+		call(pSelectObject, dc, a.font)
+		call(pSetTextColor, dc, rgb(170, 170, 170))
+		msg := "ファイルを開くか、ここにドロップしてください"
+		if a.info != nil {
+			if a.ffmpeg == "" {
+				msg = "静止画プレビューには ffmpeg.exe が必要です(任意。exeと同じフォルダに置くと有効化)"
+			} else {
+				msg = "プレビュー取得中…"
+			}
+		}
+		drawText(dc, msg, p, dtCenter|dtVCenter|dtSingleLine)
+	}
+
+	if a.info == nil || len(a.bounds) == 0 {
+		return
+	}
+
+	// 位置表示
+	call(pSelectObject, dc, a.fontBig)
+	call(pSetTextColor, dc, rgb(0, 0, 0))
+	last := a.cur == len(a.bounds)-1
+	txt := core.FmtTime(a.bounds[a.cur].T)
+	if last {
+		txt += "   (末尾)"
+	} else {
+		txt += fmt.Sprintf("   キーフレーム %d / %d", a.cur+1, len(a.info.Keyframes))
+	}
+	drawText(dc, txt, a.rcPos, dtCenter|dtVCenter|dtSingleLine)
+
+	// タイムライン
+	x0, x1, y0, y1 := a.tlGeom()
+	fillRect(dc, x0-1, y0-1, x1+1, y1+1, rgb(190, 190, 190))
+	fillRect(dc, x0, y0, x1, y1, rgb(232, 232, 232))
+	for _, sg := range a.segs {
+		fillRect(dc, a.tlX(a.bounds[sg[0]].T), y0, a.tlX(a.bounds[sg[1]].T)+1, y1, rgb(156, 199, 255))
+	}
+	ia, ib := a.tlX(a.bounds[a.inB].T), a.tlX(a.bounds[a.outB].T)
+	fillRect(dc, ia, y0, ib+1, y1, rgb(255, 210, 122))
+	fillRect(dc, ia, y0, ia+S(2), y1, rgb(224, 154, 0))
+	fillRect(dc, ib-S(1), y0, ib+S(1), y1, rgb(224, 154, 0))
+	tick := call(pCreateSolidBrush, rgb(110, 110, 110))
+	lastX := -1
+	for i := 0; i < len(a.bounds)-1; i++ {
+		x := a.tlX(a.bounds[i].T)
+		if x == lastX {
+			continue
+		}
+		lastX = x
+		rc := RECT{int32(x), int32(y1 - S(7)), int32(x + 1), int32(y1)}
+		call(pFillRect, dc, uintptr(unsafe.Pointer(&rc)), tick)
+	}
+	call(pDeleteObject, tick)
+	px := a.tlX(a.bounds[a.cur].T)
+	fillRect(dc, px-S(1), int(a.rcTL.Top)+S(2), px+S(1)+1, int(a.rcTL.Bottom)-S(2), rgb(208, 0, 0))
+	fillRect(dc, px-S(5), int(a.rcTL.Top)+S(2), px+S(6), int(a.rcTL.Top)+S(8), rgb(208, 0, 0))
+
+	// 選択範囲テキスト
+	call(pSelectObject, dc, a.font)
+	call(pSetTextColor, dc, rgb(0, 0, 0))
+	A0, B0 := a.bounds[a.inB], a.bounds[a.outB]
+	sel := fmt.Sprintf("選択範囲: %s → %s   (長さ %s / 約 %s)", core.FmtTime(A0.T), core.FmtTime(B0.T), core.FmtTime(B0.T-A0.T),
+		core.FmtSize((B0.Pkt-A0.Pkt)*int64(a.info.PSize)))
+	drawText(dc, sel, a.rcSel, dtVCenter|dtSingleLine|dtEndEllipsis|dtNoPrefix)
+}
+
+// ------------------------------------------------------------------
+// 操作
+// ------------------------------------------------------------------
+func (a *App) need() bool { return a.info != nil && len(a.bounds) > 0 }
+
+func (a *App) goTo(i int) {
+	if !a.need() {
+		return
+	}
+	if i < 0 {
+		i = 0
+	}
+	if i > len(a.bounds)-1 {
+		i = len(a.bounds) - 1
+	}
+	a.cur = i
+	a.invalidate()
+	call(pSetTimer, a.hwnd, 1, 180, 0) // サムネイル取得をデバウンス
+}
+
+func (a *App) step(d int) { a.goTo(a.cur + d) }
+
+func (a *App) setIn() {
+	if !a.need() {
+		return
+	}
+	a.inB = a.cur
+	if a.outB <= a.inB {
+		a.outB = len(a.bounds) - 1
+	}
+	a.invalidate()
+}
+
+func (a *App) setOut() {
+	if !a.need() {
+		return
+	}
+	a.outB = a.cur
+	if a.inB >= a.outB {
+		a.inB = 0
+	}
+	a.invalidate()
+}
+
+func (a *App) tlMouse(x int) {
+	if !a.need() {
+		return
+	}
+	x0, x1, _, _ := a.tlGeom()
+	t := float64(x-x0) / float64(x1-x0) * a.info.Duration
+	best, bd := 0, 1e18
+	// 二分探索でもよいが境界数は高々数万なので線形で十分
+	for i, b := range a.bounds {
+		d := b.T - t
+		if d < 0 {
+			d = -d
+		}
+		if d < bd {
+			best, bd = i, d
+		}
+	}
+	a.goTo(best)
+}
+
+func (a *App) refreshList() {
+	sendMsg(a.list, lbResetContent, 0, 0)
+	if a.info == nil {
+		return
+	}
+	for n, sg := range a.segs {
+		A0, B0 := a.bounds[sg[0]], a.bounds[sg[1]]
+		s := fmt.Sprintf("%d    %s → %s    (長さ %s / %s)", n+1, core.FmtTime(A0.T), core.FmtTime(B0.T), core.FmtTime(B0.T-A0.T),
+			core.FmtSize((B0.Pkt-A0.Pkt)*int64(a.info.PSize)))
+		call(pSendMessageW, a.list, lbAddString, 0, uintptr(unsafe.Pointer(w16(s))))
+	}
+	a.invalidate()
+}
+
+func (a *App) addSeg() {
+	if !a.need() {
+		return
+	}
+	if a.outB <= a.inB {
+		msgBox(a.hwnd, "終了位置は開始位置より後にしてください。", mbIconWarn)
+		return
+	}
+	a.segs = append(a.segs, [2]int{a.inB, a.outB})
+	a.refreshList()
+}
+
+func (a *App) delSeg() {
+	i := int(int32(sendMsg(a.list, lbGetCurSel, 0, 0)))
+	if i >= 0 && i < len(a.segs) {
+		a.segs = append(a.segs[:i], a.segs[i+1:]...)
+		a.refreshList()
+	}
+}
+
+func (a *App) setBusy(b bool) {
+	a.busy = b
+	en := func(id int, v bool) {
+		x := uintptr(0)
+		if v {
+			x = 1
+		}
+		call(pEnableWindow, a.btn[id], x)
+	}
+	en(idExport, !b)
+	en(idOpen, !b)
+	en(idCancel, b)
+}
+
+func (a *App) setProgress(p float64) {
+	pos := int(p * 1000)
+	if pos != a.lastPBPos {
+		a.lastPBPos = pos
+		sendMsg(a.pbar, pbmSetPos, uintptr(pos), 0)
+	}
+}
+
+// ------------------------------------------------------------------
+// ファイル読み込み
+// ------------------------------------------------------------------
+func (a *App) openPath(path string) {
+	if a.busy {
+		return
+	}
+	a.setBusy(true)
+	a.cancel.Store(false)
+	a.info, a.bounds, a.segs, a.thumb = nil, nil, nil, nil
+	a.refreshList()
+	setText(a.lblFile, filepath.Base(path))
+	setText(a.lblInfo, "解析中…")
+	a.invalidate()
+	go func() {
+		last := -1
+		info, err := core.Scan(path, func(p float64) {
+			if v := int(p * 200); v != last {
+				last = v
+				a.post(func() { a.setProgress(p) })
+			}
+		}, a.cancel.Load)
+		a.post(func() {
+			a.setBusy(false)
+			a.setProgress(0)
+			if err != nil {
+				setText(a.lblInfo, "")
+				if err != core.ErrCancel {
+					msgBox(a.hwnd, err.Error(), mbIconError)
+				}
+				return
+			}
+			a.info = info
+			a.bounds = info.Boundaries()
+			a.cur, a.inB, a.outB = 0, 0, len(a.bounds)-1
+			fm := "TS(188byte)"
+			if info.PSize == 192 {
+				fm = "M2TS(192byte)"
+			}
+			sz := int64(0)
+			if st, e := os.Stat(path); e == nil {
+				sz = st.Size()
+			}
+			setText(a.lblInfo, fmt.Sprintf("%s / 映像 %s (PID 0x%X) / 長さ %s / キーフレーム %d 個 / サイズ %s",
+				fm, info.CodecName(), info.VideoPID, core.FmtTime(info.Duration), len(info.Keyframes), core.FmtSize(sz)))
+			setText(a.hwnd, filepath.Base(path)+" - "+appName)
+			a.goTo(0)
+		})
+	}()
+}
+
+// ------------------------------------------------------------------
+// サムネイル(ffmpegがあれば)
+// ------------------------------------------------------------------
+func findExe(names []string, extra []string) string {
+	exe, _ := os.Executable()
+	dirs := append([]string{filepath.Dir(exe)}, extra...)
+	for _, n := range names {
+		for _, d := range dirs {
+			p := filepath.Join(d, n+".exe")
+			if st, err := os.Stat(p); err == nil && !st.IsDir() {
+				return p
+			}
+		}
+		if p, err := exec.LookPath(n); err == nil {
+			return p
+		}
+	}
+	return ""
+}
+
+func hiddenCmd(ctx context.Context, name string, args ...string) *exec.Cmd {
+	var c *exec.Cmd
+	if ctx != nil {
+		c = exec.CommandContext(ctx, name, args...)
+	} else {
+		c = exec.Command(name, args...)
+	}
+	c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: 0x08000000} // CREATE_NO_WINDOW
+	return c
+}
+
+func decodePPM(d []byte) *thumbImg {
+	if len(d) < 11 || d[0] != 'P' || d[1] != '6' {
+		return nil
+	}
+	pos := 2
+	readInt := func() int {
+		for pos < len(d) && (d[pos] == ' ' || d[pos] == '\n' || d[pos] == '\r' || d[pos] == '\t') {
+			pos++
+		}
+		v := 0
+		for pos < len(d) && d[pos] >= '0' && d[pos] <= '9' {
+			v = v*10 + int(d[pos]-'0')
+			pos++
+		}
+		return v
+	}
+	w, h, mx := readInt(), readInt(), readInt()
+	pos++ // 1文字の空白
+	if w <= 0 || h <= 0 || mx != 255 || pos+w*h*3 > len(d) {
+		return nil
+	}
+	stride := (w*3 + 3) &^ 3
+	out := make([]byte, stride*h)
+	for y := 0; y < h; y++ {
+		src := d[pos+y*w*3 : pos+(y+1)*w*3]
+		dst := out[y*stride:]
+		for x := 0; x < w; x++ {
+			dst[x*3], dst[x*3+1], dst[x*3+2] = src[x*3+2], src[x*3+1], src[x*3]
+		}
+	}
+	return &thumbImg{w, h, out}
+}
+
+func (a *App) startThumb() {
+	if a.ffmpeg == "" || !a.need() {
+		return
+	}
+	a.thumbSeq++
+	seq := a.thumbSeq
+	t := a.bounds[a.cur].T
+	if a.cur == len(a.bounds)-1 {
+		t -= 0.2
+	} else {
+		t += 0.05
+	}
+	if t < 0 {
+		t = 0
+	}
+	ph := int(a.rcPreview.Bottom - a.rcPreview.Top)
+	wd := ph * 16 / 9
+	if wd < 320 {
+		wd = 320
+	}
+	if wd > 1280 {
+		wd = 1280
+	}
+	path, ff := a.info.Path, a.ffmpeg
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		out, err := hiddenCmd(ctx, ff, "-v", "error", "-ss", fmt.Sprintf("%.3f", t), "-i", path, "-an", "-sn",
+			"-frames:v", "1", "-vf", fmt.Sprintf("scale=%d:-2", wd), "-f", "image2pipe", "-vcodec", "ppm", "-").Output()
+		if err != nil {
+			return
+		}
+		img := decodePPM(out)
+		if img == nil {
+			return
+		}
+		a.post(func() {
+			if seq == a.thumbSeq {
+				a.thumb = img
+				a.invalidate()
+			}
+		})
+	}()
+}
+
+func (a *App) openPlayer() {
+	if !a.need() {
+		return
+	}
+	t := fmt.Sprintf("%.3f", a.bounds[a.cur].T)
+	p := a.info.Path
+	pf := os.Getenv("ProgramFiles")
+	if pl := findExe([]string{"ffplay"}, nil); pl != "" {
+		hiddenCmd(nil, pl, "-ss", t, p).Start()
+	} else if pl := findExe([]string{"mpv"}, nil); pl != "" {
+		hiddenCmd(nil, pl, "--start="+t, p).Start()
+	} else if pl := findExe([]string{"vlc"}, []string{filepath.Join(pf, "VideoLAN", "VLC")}); pl != "" {
+		hiddenCmd(nil, pl, "--start-time="+t, p).Start()
+	} else {
+		call(pShellExecuteW, 0, uintptr(unsafe.Pointer(w16("open"))), uintptr(unsafe.Pointer(w16(p))), 0, 0, swShowNormal)
+	}
+}
+
+// ------------------------------------------------------------------
+// ダイアログ
+// ------------------------------------------------------------------
+func u16list(s string) []uint16 { // '|' 区切り → NUL区切り+二重NUL終端
+	u := utf16.Encode([]rune(s))
+	for i, c := range u {
+		if c == '|' {
+			u[i] = 0
+		}
+	}
+	return append(u, 0, 0)
+}
+
+func fileDialog(owner uintptr, save bool, title, filter, initial, defExt string) string {
+	buf := make([]uint16, 32768)
+	if initial != "" {
+		copy(buf, utf16.Encode([]rune(initial)))
+	}
+	flt := u16list(filter)
+	ofn := OPENFILENAMEW{
+		HwndOwner:    owner,
+		LpstrFilter:  &flt[0],
+		NFilterIndex: 1,
+		LpstrFile:    &buf[0],
+		NMaxFile:     uint32(len(buf)),
+		LpstrTitle:   w16(title),
+	}
+	ofn.LStructSize = uint32(unsafe.Sizeof(ofn))
+	if save {
+		ofn.Flags = 0x2 | 0x800 | 0x80000 // OVERWRITEPROMPT|PATHMUSTEXIST|EXPLORER
+		ofn.LpstrDefExt = w16(defExt)
+		if call(pGetSaveFileNameW, uintptr(unsafe.Pointer(&ofn))) == 0 {
+			return ""
+		}
+	} else {
+		ofn.Flags = 0x1000 | 0x800 | 0x80000 | 0x4 // FILEMUSTEXIST|PATHMUSTEXIST|EXPLORER|HIDEREADONLY
+		if call(pGetOpenFileNameW, uintptr(unsafe.Pointer(&ofn))) == 0 {
+			return ""
+		}
+	}
+	return syscall.UTF16ToString(buf)
+}
+
+func (a *App) onOpen() {
+	p := fileDialog(a.hwnd, false, "TS / M2TS ファイルを選択",
+		"MPEG-TS / AVCHD (*.ts;*.mts;*.m2ts;*.m2t;*.trp;*.tp)|*.ts;*.mts;*.m2ts;*.m2t;*.trp;*.tp|すべてのファイル (*.*)|*.*", "", "")
+	if p != "" {
+		a.openPath(p)
+	}
+}
+
+// ------------------------------------------------------------------
+// 書き出し
+// ------------------------------------------------------------------
+func (a *App) onExport() {
+	if !a.need() || a.busy {
+		return
+	}
+	var ranges [][2]int64
+	if len(a.segs) > 0 {
+		for _, s := range a.segs {
+			ranges = append(ranges, [2]int64{a.bounds[s[0]].Pkt, a.bounds[s[1]].Pkt})
+		}
+	} else if a.outB > a.inB {
+		ranges = append(ranges, [2]int64{a.bounds[a.inB].Pkt, a.bounds[a.outB].Pkt})
+	}
+	if len(ranges) == 0 {
+		msgBox(a.hwnd, "書き出す範囲がありません。開始/終了を設定してください。", mbIconWarn)
+		return
+	}
+	src := a.info.Path
+	fi := int(int32(sendMsg(a.cmbFmt, cbGetCurSel, 0, 0)))
+	if fi < 0 || fi >= len(outFormats) {
+		fi = 0
+	}
+	of := outFormats[fi]
+	ext := of.ext
+	if ext == "" {
+		ext = filepath.Ext(src)
+		if ext == "" {
+			ext = ".ts"
+		}
+	}
+	base := strings.TrimSuffix(filepath.Base(src), filepath.Ext(src))
+	join := sendMsg(a.btn[idRadioJoin], bmGetCheck, 0, 0) == 1
+
+	type job struct {
+		out  string
+		segs [][2]int64
+	}
+	var jobs []job
+	initial := filepath.Join(filepath.Dir(src), base+"_cut"+ext)
+	out := fileDialog(a.hwnd, true, "保存先", "MPEG-TS (*"+ext+")|*"+ext+"|すべてのファイル (*.*)|*.*", initial, strings.TrimPrefix(ext, "."))
+	if out == "" {
+		return
+	}
+	if len(ranges) == 1 || join {
+		jobs = append(jobs, job{out, ranges})
+	} else {
+		oe := filepath.Ext(out)
+		stem := strings.TrimSuffix(out, oe)
+		var exist []string
+		for i, r := range ranges {
+			o := fmt.Sprintf("%s_%03d%s", stem, i+1, oe)
+			if _, err := os.Stat(o); err == nil {
+				exist = append(exist, filepath.Base(o))
+			}
+			jobs = append(jobs, job{o, [][2]int64{r}})
+		}
+		if len(exist) > 0 && msgBox(a.hwnd, "次のファイルは既に存在します。上書きしますか?\n\n"+strings.Join(exist, "\n"), mbYesNo|mbIconWarn) != idYes {
+			return
+		}
+	}
+	for _, j := range jobs {
+		if sameFile(j.out, src) {
+			msgBox(a.hwnd, "元ファイルと同じ場所には保存できません。", mbIconError)
+			return
+		}
+	}
+	a.setBusy(true)
+	a.cancel.Store(false)
+	info := a.info
+	go func() {
+		var outs []string
+		var err error
+		for n, j := range jobs {
+			nn := n
+			a.post(func() {
+				setText(a.lblStatus, fmt.Sprintf("書き出し中 (%d/%d): %s", nn+1, len(jobs), filepath.Base(j.out)))
+			})
+			last := -1
+			_, err = core.Export(info, j.segs, j.out, of.psize, func(p float64) {
+				if v := int(p * 200); v != last {
+					last = v
+					a.post(func() { a.setProgress((float64(nn) + p) / float64(len(jobs))) })
+				}
+			}, a.cancel.Load)
+			if err != nil {
+				break
+			}
+			outs = append(outs, j.out)
+		}
+		a.post(func() {
+			a.setBusy(false)
+			a.setProgress(0)
+			if err != nil {
+				setText(a.lblStatus, "中止/失敗")
+				if err != core.ErrCancel {
+					msgBox(a.hwnd, "書き出しに失敗しました:\n"+err.Error(), mbIconError)
+				}
+				return
+			}
+			setText(a.lblStatus, "完了: "+strings.Join(outs, ", "))
+			msgBox(a.hwnd, "書き出しが完了しました。\n\n"+strings.Join(outs, "\n"), mbIconInfo)
+		})
+	}()
+}
+
+func sameFile(a, b string) bool {
+	x, e1 := os.Stat(a)
+	y, e2 := os.Stat(b)
+	return e1 == nil && e2 == nil && os.SameFile(x, y)
+}
+
+// ------------------------------------------------------------------
+// ウィンドウプロシージャ
+// ------------------------------------------------------------------
+func (a *App) onCommand(id int) {
+	switch id {
+	case idOpen:
+		a.onOpen()
+	case idFirst:
+		a.goTo(0)
+	case idLast:
+		a.goTo(len(a.bounds) - 1)
+	case idBack10:
+		a.step(-10)
+	case idFwd10:
+		a.step(10)
+	case idPrev:
+		a.step(-1)
+	case idNext:
+		a.step(1)
+	case idSetIn:
+		a.setIn()
+	case idSetOut:
+		a.setOut()
+	case idAddSeg:
+		a.addSeg()
+	case idPlayer:
+		a.openPlayer()
+	case idDelSeg:
+		a.delSeg()
+	case idClrSeg:
+		a.segs = nil
+		a.refreshList()
+	case idExport:
+		a.onExport()
+	case idCancel:
+		a.cancel.Store(true)
+	}
+}
+
+func keyDown(vk int) bool { return int16(call(pGetKeyState, uintptr(vk))) < 0 }
+
+func (a *App) onKey(vk uintptr) {
+	n := 1
+	if keyDown(0x10) {
+		n = 10
+	}
+	switch vk {
+	case 0x25: // ←
+		a.step(-n)
+	case 0x27: // →
+		a.step(n)
+	case 0x24:
+		a.goTo(0)
+	case 0x23:
+		a.goTo(len(a.bounds) - 1)
+	case 'I':
+		a.setIn()
+	case 'O':
+		a.setOut()
+	case 'A':
+		a.addSeg()
+	}
+}
+
+func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
+	a := A
+	switch uint32(msg) {
+	case wmEraseBkgnd:
+		return 1
+	case wmPaint:
+		if !a.ready {
+			break
+		}
+		a.paint()
+		return 0
+	case wmSize:
+		if wp != 1 {
+			a.layout(int(lp&0xFFFF), int((lp>>16)&0xFFFF))
+		}
+		return 0
+	case wmGetMinMax:
+		if a.dpi > 0 {
+			mm := (*[10]int32)(unsafe.Pointer(lp))
+			mm[6], mm[7] = int32(a.S(980)), int32(a.S(700))
+		}
+		return 0
+	case wmDpiChanged:
+		a.dpi = int(wp >> 16 & 0xFFFF)
+		a.makeFonts()
+		rc := (*RECT)(unsafe.Pointer(lp))
+		call(pSetWindowPos, hwnd, 0, uintptr(rc.Left), uintptr(rc.Top), uintptr(rc.Right-rc.Left), uintptr(rc.Bottom-rc.Top), 0x14)
+		return 0
+	case wmCommand:
+		id := int(wp & 0xFFFF)
+		if id >= idOpen && id <= idCancel {
+			a.onCommand(id)
+			call(pSetFocus, hwnd) // ボタンにフォーカスを残さずキー操作を有効に保つ
+		}
+		return 0
+	case wmKeyDown:
+		a.onKey(wp)
+		return 0
+	case wmMouseWheel:
+		d := int(int16(wp >> 16))
+		if d > 0 {
+			a.step(-1)
+		} else if d < 0 {
+			a.step(1)
+		}
+		return 0
+	case wmLButtonDown:
+		x, y := int(int16(lp&0xFFFF)), int(int16((lp>>16)&0xFFFF))
+		call(pSetFocus, hwnd)
+		if x >= int(a.rcTL.Left) && x <= int(a.rcTL.Right) && y >= int(a.rcTL.Top) && y <= int(a.rcTL.Bottom) {
+			a.dragging = true
+			call(pSetCapture, hwnd)
+			a.tlMouse(x)
+		}
+		return 0
+	case wmMouseMove:
+		if a.dragging {
+			a.tlMouse(int(int16(lp & 0xFFFF)))
+		}
+		return 0
+	case wmLButtonUp:
+		if a.dragging {
+			a.dragging = false
+			call(pReleaseCapture)
+		}
+		return 0
+	case wmTimer:
+		if wp == 1 {
+			call(pKillTimer, hwnd, 1)
+			a.startThumb()
+		}
+		return 0
+	case wmDropFiles:
+		buf := make([]uint16, 32768)
+		n := call(pDragQueryFileW, wp, 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+		call(pDragFinish, wp)
+		if n > 0 {
+			a.openPath(syscall.UTF16ToString(buf))
+		}
+		return 0
+	case wmApp:
+		for {
+			select {
+			case f := <-a.q:
+				f()
+			default:
+				return 0
+			}
+		}
+	case wmClose:
+		if a.busy {
+			a.cancel.Store(true)
+			time.Sleep(400 * time.Millisecond) // .part の後始末を待つ
+		}
+	case wmDestroy:
+		call(pPostQuitMessage, 0)
+		return 0
+	}
+	return call(pDefWindowProcW, hwnd, msg, wp, lp)
+}
+
+func main() {
+	runtime.LockOSThread()
+	a := A
+	call(pSetProcessDPIAware)
+	hInst := call(pGetModuleHandleW, 0)
+	icc := INITCOMMONCONTROLSEX{Size: 8, ICC: 0xFFFF}
+	call(pInitCommonControls, uintptr(unsafe.Pointer(&icc)))
+
+	dc := call(pGetDC, 0)
+	a.dpi = int(call(pGetDeviceCaps, dc, 88))
+	call(pReleaseDC, 0, dc)
+	if a.dpi < 96 {
+		a.dpi = 96
+	}
+	a.ffmpeg = findExe([]string{"ffmpeg"}, []string{`C:\ffmpeg\bin`})
+	a.makeFonts()
+
+	cls := w16("KittokuWnd")
+	wc := WNDCLASSEXW{
+		LpfnWndProc:   syscall.NewCallback(wndProc),
+		HInstance:     hInst,
+		HCursor:       call(pLoadCursorW, 0, idcArrow),
+		LpszClassName: cls,
+	}
+	wc.CbSize = uint32(unsafe.Sizeof(wc))
+	if call(pRegisterClassExW, uintptr(unsafe.Pointer(&wc))) == 0 {
+		msgBox(0, "ウィンドウクラスの登録に失敗しました", mbIconError)
+		return
+	}
+	a.hwnd = call(pCreateWindowExW, wsExAcceptFile, uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(w16(appName))),
+		uintptr(wsOverlapped|wsClipChild|wsClipSibling), cwUseDefault, cwUseDefault, uintptr(a.S(1020)), uintptr(a.S(800)),
+		0, 0, hInst, 0)
+	if a.hwnd == 0 {
+		msgBox(0, "ウィンドウを作成できません", mbIconError)
+		return
+	}
+	a.createControls()
+	a.ready = true
+	var rc RECT
+	call(pGetClientRect, a.hwnd, uintptr(unsafe.Pointer(&rc)))
+	a.layout(int(rc.Right), int(rc.Bottom))
+	call(pShowWindow, a.hwnd, swShowNormal)
+	call(pUpdateWindow, a.hwnd)
+	call(pSetFocus, a.hwnd)
+
+	if len(os.Args) > 1 {
+		a.openPath(os.Args[1])
+	}
+
+	var m MSG
+	for call(pGetMessageW, uintptr(unsafe.Pointer(&m)), 0, 0, 0) != 0 {
+		call(pTranslateMessage, uintptr(unsafe.Pointer(&m)))
+		call(pDispatchMessageW, uintptr(unsafe.Pointer(&m)))
+	}
+}

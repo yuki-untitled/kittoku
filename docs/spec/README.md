@@ -1,0 +1,26 @@
+# kittoku 仕様一覧
+
+コードを書く・直す前に、関連する仕様を読むこと。仕様には Why と What を書き、How（実装の詳細）は書かない。
+
+## 機能
+| 仕様 | 内容 | 初版（v0.1.0） | 状態 |
+|---|---|---|---|
+| [ts-input.md](ts-input.md) | TS / M2TS / AVCHD の読み込み、形式の判別、エラー | 含む | 実装済み・自動テストあり |
+| [cut-export.md](cut-export.md) | キーフレーム単位の無劣化カットと書き出し、形式の変換 | 含む | 実装済み・自動テストあり |
+| [gui.md](gui.md) | 操作画面（Windows / Mac 共通の振る舞い） | 含む | Windows のみ実装済み |
+| [i18n.md](i18n.md) | 日本語と英語の切り替え | 含む | 未実装 |
+| [remove-mode.md](remove-mode.md) | 消す区間の指定 | 含む | 未実装 |
+| [project-file.md](project-file.md) | 区間や設定の保存・読み込み | 含む | 未実装 |
+| [cli.md](cli.md) | コマンドライン版 | 含む | 確認用の簡易版のみ |
+| [preview.md](preview.md) | プレビューとサムネイル一覧 | 含む | 一部実装済み（4:3 の不具合あり） |
+| [smart-cut.md](smart-cut.md) | 端だけ再エンコードして、フレーム単位で切る | 含む | 未実装 |
+| [convert.md](convert.md) | MP4 への入れ替え・変換 | 含む | 未実装 |
+| [cm-detect.md](cm-detect.md) | CM の自動検出（手がかり選択式） | 未定 | 未実装 |
+| [release.md](release.md) | 配布（Windows / Mac、ffmpeg 同梱） | 含む | 未実装 |
+| [sample-tests.md](sample-tests.md) | 実際の録画を使うテスト（録画はリポジトリに入れない） | 含む | 未実装 |
+
+## バグ
+| 仕様 | 内容 | 状態 |
+|---|---|---|
+| [bugs/000_preview-aspect-ratio.md](bugs/000_preview-aspect-ratio.md) | 地デジ・AVCHD のプレビューが 4:3 で表示される | 未修正 |
+| [bugs/001_partial-audio-at-cut-start.md](bugs/001_partial-audio-at-cut-start.md) | 切り出したファイルの先頭に、半端な音声データが入る | 修正済み（地デジ AAC のフレームのずれは実害なしとして残す） |

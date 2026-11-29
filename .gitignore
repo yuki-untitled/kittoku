@@ -1,0 +1,29 @@
+# ビルド成果物・配布物（GitHub Releases で配布する）
+*.exe
+*.zip
+/dist/
+/build/
+
+# ffmpeg は同梱しない
+ffmpeg*
+ffplay*
+ffprobe*
+
+# 書き出し途中のファイル・テスト用の録画（録画はリポジトリに入れない。docs/spec/sample-tests.md）
+/samples/
+*.part
+*.ts
+*.m2ts
+*.mts
+!core/testdata/**
+
+# macOS / Xcode
+.DS_Store
+xcuserdata/
+DerivedData/
+*.xcworkspace/xcuserdata/
+
+# Go
+/vendor/
+*.test
+*.out
