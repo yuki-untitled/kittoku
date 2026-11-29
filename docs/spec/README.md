@@ -8,7 +8,7 @@
 | [ts-input.md](ts-input.md) | TS / M2TS / AVCHD の読み込み、形式の判別、エラー | 含む | 実装済み・自動テストあり |
 | [cut-export.md](cut-export.md) | キーフレーム単位の無劣化カットと書き出し、形式の変換 | 含む | 実装済み・自動テストあり |
 | [gui.md](gui.md) | 操作画面（Windows / Mac 共通の振る舞い） | 含む | Windows のみ実装済み |
-| [i18n.md](i18n.md) | 日本語と英語の切り替え | 含む | 未実装 |
+| [i18n.md](i18n.md) | 日本語と英語の切り替え | 含む | Windows のみ実装済み（翻訳漏れは自動テストあり。CLI の `--lang` とリリースノートは未対応） |
 | [remove-mode.md](remove-mode.md) | 消す区間の指定 | 含む | Windows のみ実装済み（区間の計算は core に自動テストあり。CLI の `--remove` は未実装） |
 | [project-file.md](project-file.md) | 区間や設定の保存・読み込み | 含む | Windows のみ実装済み（読み書きは core に自動テストあり。CLI の `--project` は未実装） |
 | [cli.md](cli.md) | コマンドライン版 | 含む | 確認用の簡易版のみ |

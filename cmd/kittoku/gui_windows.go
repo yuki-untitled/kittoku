@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/yuki-untitled/kittoku/core"
+	"github.com/yuki-untitled/kittoku/i18n"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -211,6 +212,7 @@ const (
 	cbAddString    = 0x0143
 	cbGetCurSel    = 0x0147
 	cbSetCurSel    = 0x014E
+	cbResetContent = 0x014B
 	cbsDropList    = 0x0003
 	pbmSetRange32  = 0x0406
 	pbmSetPos      = 0x0402
@@ -259,23 +261,27 @@ const (
 	idMenuSave
 	idMenuSaveAs
 	idMenuExit
+	idMenuLangJa
+	idMenuLangEn
 )
 
 // 出力形式。psize: 0=元と同じ / 188=TS / 192=M2TS系(BDAV, AVCHD)
 // id はプロジェクトファイルと CLI で使う名前（docs/spec/cli.md の --format）。
 var outFormats = []struct {
-	label string
+	label string // 文言の鍵（i18n）
 	psize int
 	ext   string // "" = 元の拡張子のまま
 	id    string
 }{
-	{"元ファイルと同じ形式", 0, "", "same"},
-	{"TS  (188バイト) .ts", 188, ".ts", "ts"},
-	{"M2TS  (192バイト) .m2ts", 192, ".m2ts", "m2ts"},
-	{"MTS / AVCHD  (192バイト) .mts", 192, ".mts", "mts"},
+	{"fmt.same", 0, "", "same"},
+	{"fmt.ts", 188, ".ts", "ts"},
+	{"fmt.m2ts", 192, ".m2ts", "m2ts"},
+	{"fmt.mts", 192, ".mts", "mts"},
 }
 
-const tsFilter = "MPEG-TS / AVCHD (*.ts;*.mts;*.m2ts;*.m2t;*.trp;*.tp)|*.ts;*.mts;*.m2ts;*.m2t;*.trp;*.tp|すべてのファイル (*.*)|*.*"
+func tsFilter() string {
+	return "MPEG-TS / AVCHD (*.ts;*.mts;*.m2ts;*.m2t;*.trp;*.tp)|*.ts;*.mts;*.m2ts;*.m2t;*.trp;*.tp|" + i18n.T("filter.all") + " (*.*)|*.*"
+}
 
 // 文字列UTF-16化(呼び出し中にGCされないよう直近256件を保持)
 var (
@@ -409,39 +415,25 @@ func (a *App) allControls() []uintptr {
 }
 
 func (a *App) createControls() {
-	a.btn[idOpen] = a.mk("BUTTON", "ファイルを開く…", bsPush|wsTabStop, idOpen)
-	a.lblFile = a.mk("STATIC", "(未選択)  .ts / .m2ts を開く、またはここにドラッグ&ドロップ", ssLeft|ssNoPrefix|ssEndEllipsis, 0)
+	a.btn[idOpen] = a.mk("BUTTON", "", bsPush|wsTabStop, idOpen)
+	a.lblFile = a.mk("STATIC", "", ssLeft|ssNoPrefix|ssEndEllipsis, 0)
 	a.lblInfo = a.mk("STATIC", "", ssLeft|ssNoPrefix|ssEndEllipsis, 0)
-	labels := []struct {
-		id  int
-		txt string
-	}{
-		{idFirst, "先頭"}, {idBack10, "−10"}, {idPrev, "前のKF"}, {idNext, "次のKF"}, {idFwd10, "+10"}, {idLast, "末尾"},
-		{idSetIn, "開始に設定 (I)"}, {idSetOut, "終了に設定 (O)"}, {idAddSeg, "区間を追加 (A)"}, {idPlayer, "外部プレーヤーで確認"},
-		{idDelSeg, "選択を削除"}, {idClrSeg, "全クリア"},
-		{idExport, "書き出し"}, {idCancel, "中止"},
-	}
-	for _, l := range labels {
-		a.btn[l.id] = a.mk("BUTTON", l.txt, bsPush|wsTabStop, l.id)
+	for _, id := range pushButtons {
+		a.btn[id] = a.mk("BUTTON", "", bsPush|wsTabStop, id)
 	}
 	a.list = a.mk("LISTBOX", "", wsBorder|wsVScroll|lbsNoIntHeight, idList)
-	a.btn[idRadioSep] = a.mk("BUTTON", "区間ごとに別ファイル", bsAutoRadio|wsGroup|wsTabStop, idRadioSep)
-	a.btn[idRadioJoin] = a.mk("BUTTON", "1ファイルに結合", bsAutoRadio, idRadioJoin)
+	a.btn[idRadioSep] = a.mk("BUTTON", "", bsAutoRadio|wsGroup|wsTabStop, idRadioSep)
+	a.btn[idRadioJoin] = a.mk("BUTTON", "", bsAutoRadio, idRadioJoin)
 	sendMsg(a.btn[idRadioSep], bmSetCheck, 1, 0)
 	// 仕様: docs/spec/remove-mode.md#モード
-	a.btn[idModeKeep] = a.mk("BUTTON", "残す区間", bsAutoRadio|wsGroup|wsTabStop, idModeKeep)
-	a.btn[idModeRemove] = a.mk("BUTTON", "消す区間", bsAutoRadio, idModeRemove)
+	a.btn[idModeKeep] = a.mk("BUTTON", "", bsAutoRadio|wsGroup|wsTabStop, idModeKeep)
+	a.btn[idModeRemove] = a.mk("BUTTON", "", bsAutoRadio, idModeRemove)
 	sendMsg(a.btn[idModeKeep], bmSetCheck, 1, 0)
-	a.lblFmt = a.mk("STATIC", "出力形式:", ssLeft|ssNoPrefix, 0)
+	a.lblFmt = a.mk("STATIC", "", ssLeft|ssNoPrefix, 0)
 	a.cmbFmt = a.mk("COMBOBOX", "", cbsDropList|wsVScroll|wsTabStop, idFormat)
-	for _, it := range outFormats {
-		call(pSendMessageW, a.cmbFmt, cbAddString, 0, uintptr(unsafe.Pointer(w16(it.label))))
-	}
-	sendMsg(a.cmbFmt, cbSetCurSel, 0, 0)
 	a.pbar = a.mk("msctls_progress32", "", 0, idProgress)
 	sendMsg(a.pbar, pbmSetRange32, 0, 1000)
-	a.lblStatus = a.mk("STATIC", "再エンコードなし。TSパケットをそのままコピーします。カット位置は映像キーフレームに吸着します。",
-		ssLeft|ssNoPrefix|ssEndEllipsis, 0)
+	a.lblStatus = a.mk("STATIC", "", ssLeft|ssNoPrefix|ssEndEllipsis, 0)
 	call(pEnableWindow, a.btn[idCancel], 0)
 }
 
@@ -564,12 +556,12 @@ func (a *App) draw(dc uintptr, w, h int) {
 	} else {
 		call(pSelectObject, dc, a.font)
 		call(pSetTextColor, dc, rgb(170, 170, 170))
-		msg := "ファイルを開くか、ここにドロップしてください"
+		msg := i18n.T("preview.drop")
 		if a.info != nil {
 			if a.ffmpeg == "" {
-				msg = "静止画プレビューには ffmpeg.exe が必要です(任意。exeと同じフォルダに置くと有効化)"
+				msg = i18n.T("preview.no_ffmpeg")
 			} else {
-				msg = "プレビュー取得中…"
+				msg = i18n.T("preview.loading")
 			}
 		}
 		drawText(dc, msg, p, dtCenter|dtVCenter|dtSingleLine)
@@ -585,9 +577,9 @@ func (a *App) draw(dc uintptr, w, h int) {
 	last := a.cur == len(a.bounds)-1
 	txt := core.FmtTime(a.bounds[a.cur].T)
 	if last {
-		txt += "   (末尾)"
+		txt += "   " + i18n.T("pos.end")
 	} else {
-		txt += fmt.Sprintf("   キーフレーム %d / %d", a.cur+1, len(a.info.Keyframes))
+		txt += "   " + i18n.T("pos.keyframe", a.cur+1, len(a.info.Keyframes))
 	}
 	drawText(dc, txt, a.rcPos, dtCenter|dtVCenter|dtSingleLine)
 
@@ -626,7 +618,7 @@ func (a *App) draw(dc uintptr, w, h int) {
 	call(pSelectObject, dc, a.font)
 	call(pSetTextColor, dc, rgb(0, 0, 0))
 	A0, B0 := a.bounds[a.inB], a.bounds[a.outB]
-	sel := fmt.Sprintf("選択範囲: %s → %s   (長さ %s / 約 %s)", core.FmtTime(A0.T), core.FmtTime(B0.T), core.FmtTime(B0.T-A0.T),
+	sel := i18n.T("sel.range", core.FmtTime(A0.T), core.FmtTime(B0.T), core.FmtTime(B0.T-A0.T),
 		core.FmtSize((B0.Pkt-A0.Pkt)*int64(a.info.PSize)))
 	if a.removeMode {
 		// 仕様: docs/spec/remove-mode.md#表示
@@ -636,7 +628,7 @@ func (a *App) draw(dc uintptr, w, h int) {
 			dur += a.bounds[r[1]].T - a.bounds[r[0]].T
 			pk += a.bounds[r[1]].Pkt - a.bounds[r[0]].Pkt
 		}
-		sel += fmt.Sprintf("    残る部分: 長さ %s / 約 %s", core.FmtTime(dur), core.FmtSize(pk*int64(a.info.PSize)))
+		sel += "    " + i18n.T("sel.remaining", core.FmtTime(dur), core.FmtSize(pk*int64(a.info.PSize)))
 	}
 	drawText(dc, sel, a.rcSel, dtVCenter|dtSingleLine|dtEndEllipsis|dtNoPrefix)
 }
@@ -712,7 +704,7 @@ func (a *App) refreshList() {
 	}
 	for n, sg := range a.segs {
 		A0, B0 := a.bounds[sg[0]], a.bounds[sg[1]]
-		s := fmt.Sprintf("%d    %s → %s    (長さ %s / %s)", n+1, core.FmtTime(A0.T), core.FmtTime(B0.T), core.FmtTime(B0.T-A0.T),
+		s := i18n.T("list.item", n+1, core.FmtTime(A0.T), core.FmtTime(B0.T), core.FmtTime(B0.T-A0.T),
 			core.FmtSize((B0.Pkt-A0.Pkt)*int64(a.info.PSize)))
 		call(pSendMessageW, a.list, lbAddString, 0, uintptr(unsafe.Pointer(w16(s))))
 	}
@@ -724,7 +716,7 @@ func (a *App) addSeg() {
 		return
 	}
 	if a.outB <= a.inB {
-		msgBox(a.hwnd, "終了位置は開始位置より後にしてください。", mbIconWarn)
+		msgBox(a.hwnd, i18n.T("msg.end_before_start"), mbIconWarn)
 		return
 	}
 	a.segs = append(a.segs, [2]int{a.inB, a.outB})
@@ -768,6 +760,21 @@ func (a *App) setProgress(p float64) {
 // ------------------------------------------------------------------
 func (a *App) openPath(path string) { a.openSource(path, nil) }
 
+// infoText は、開いている録画の形式・長さなどの 1 行の説明を、いまの言語で返す。
+func (a *App) infoText() string {
+	info := a.info
+	fm := "TS(188byte)"
+	if info.PSize == 192 {
+		fm = "M2TS(192byte)"
+	}
+	sz := int64(0)
+	if st, e := os.Stat(info.Path); e == nil {
+		sz = st.Size()
+	}
+	return i18n.T("info.summary", fm, info.CodecName(), fmt.Sprintf("%X", info.VideoPID), core.FmtTime(info.Duration),
+		len(info.Keyframes), core.FmtSize(sz))
+}
+
 // openSource は録画を開く。開き終わったら after を呼ぶ（プロジェクトの区間と設定を戻すため）。
 func (a *App) openSource(path string, after func()) {
 	if a.busy {
@@ -779,7 +786,7 @@ func (a *App) openSource(path string, after func()) {
 	a.info, a.bounds, a.segs, a.thumb = nil, nil, nil, nil
 	a.refreshList()
 	setText(a.lblFile, filepath.Base(path))
-	setText(a.lblInfo, "解析中…")
+	setText(a.lblInfo, i18n.T("info.scanning"))
 	a.invalidate()
 	go func() {
 		last := -1
@@ -802,16 +809,8 @@ func (a *App) openSource(path string, after func()) {
 			a.info = info
 			a.bounds = info.Boundaries()
 			a.cur, a.inB, a.outB = 0, 0, len(a.bounds)-1
-			fm := "TS(188byte)"
-			if info.PSize == 192 {
-				fm = "M2TS(192byte)"
-			}
-			sz := int64(0)
-			if st, e := os.Stat(path); e == nil {
-				sz = st.Size()
-			}
-			setText(a.lblInfo, fmt.Sprintf("%s / 映像 %s (PID 0x%X) / 長さ %s / キーフレーム %d 個 / サイズ %s",
-				fm, info.CodecName(), info.VideoPID, core.FmtTime(info.Duration), len(info.Keyframes), core.FmtSize(sz)))
+			setText(a.lblFile, filepath.Base(path))
+			setText(a.lblInfo, a.infoText())
 			a.updateTitle()
 			if after != nil {
 				after()
@@ -995,7 +994,7 @@ func (a *App) onOpen() {
 	if a.busy || !a.confirmDiscard() {
 		return
 	}
-	p := fileDialog(a.hwnd, false, "TS / M2TS ファイルを選択", tsFilter, "", "")
+	p := fileDialog(a.hwnd, false, i18n.T("dlg.open_ts"), tsFilter(), "", "")
 	if p != "" {
 		a.openPath(p)
 	}
@@ -1014,9 +1013,9 @@ func (a *App) onExport() {
 	}
 	if len(ranges) == 0 {
 		if a.removeMode {
-			msgBox(a.hwnd, "書き出す範囲がありません。", mbIconWarn)
+			msgBox(a.hwnd, i18n.T("msg.nothing_to_export"), mbIconWarn)
 		} else {
-			msgBox(a.hwnd, "書き出す範囲がありません。開始/終了を設定してください。", mbIconWarn)
+			msgBox(a.hwnd, i18n.T("msg.nothing_to_export_hint"), mbIconWarn)
 		}
 		return
 	}
@@ -1042,7 +1041,7 @@ func (a *App) onExport() {
 	}
 	var jobs []job
 	initial := filepath.Join(filepath.Dir(src), base+"_cut"+ext)
-	out := fileDialog(a.hwnd, true, "保存先", "MPEG-TS (*"+ext+")|*"+ext+"|すべてのファイル (*.*)|*.*", initial, strings.TrimPrefix(ext, "."))
+	out := fileDialog(a.hwnd, true, i18n.T("dlg.save_dest"), "MPEG-TS (*"+ext+")|*"+ext+"|"+i18n.T("filter.all")+" (*.*)|*.*", initial, strings.TrimPrefix(ext, "."))
 	if out == "" {
 		return
 	}
@@ -1059,13 +1058,13 @@ func (a *App) onExport() {
 			}
 			jobs = append(jobs, job{o, [][2]int64{r}})
 		}
-		if len(exist) > 0 && msgBox(a.hwnd, "次のファイルは既に存在します。上書きしますか?\n\n"+strings.Join(exist, "\n"), mbYesNo|mbIconWarn) != idYes {
+		if len(exist) > 0 && msgBox(a.hwnd, i18n.T("msg.overwrite", strings.Join(exist, "\n")), mbYesNo|mbIconWarn) != idYes {
 			return
 		}
 	}
 	for _, j := range jobs {
 		if sameFile(j.out, src) {
-			msgBox(a.hwnd, "元ファイルと同じ場所には保存できません。", mbIconError)
+			msgBox(a.hwnd, i18n.T("msg.same_as_source"), mbIconError)
 			return
 		}
 	}
@@ -1078,7 +1077,7 @@ func (a *App) onExport() {
 		for n, j := range jobs {
 			nn := n
 			a.post(func() {
-				setText(a.lblStatus, fmt.Sprintf("書き出し中 (%d/%d): %s", nn+1, len(jobs), filepath.Base(j.out)))
+				setText(a.lblStatus, i18n.T("status.exporting", nn+1, len(jobs), filepath.Base(j.out)))
 			})
 			last := -1
 			_, err = core.Export(info, j.segs, j.out, of.psize, func(p float64) {
@@ -1096,14 +1095,14 @@ func (a *App) onExport() {
 			a.setBusy(false)
 			a.setProgress(0)
 			if err != nil {
-				setText(a.lblStatus, "中止/失敗")
+				setText(a.lblStatus, i18n.T("status.failed"))
 				if err != core.ErrCancel {
-					msgBox(a.hwnd, "書き出しに失敗しました:\n"+err.Error(), mbIconError)
+					msgBox(a.hwnd, i18n.T("msg.export_failed", err), mbIconError)
 				}
 				return
 			}
-			setText(a.lblStatus, "完了: "+strings.Join(outs, ", "))
-			msgBox(a.hwnd, "書き出しが完了しました。\n\n"+strings.Join(outs, "\n"), mbIconInfo)
+			setText(a.lblStatus, i18n.T("status.done", strings.Join(outs, ", ")))
+			msgBox(a.hwnd, i18n.T("msg.export_done", strings.Join(outs, "\n")), mbIconInfo)
 		})
 	}()
 }
@@ -1142,8 +1141,7 @@ func (a *App) setMode(remove bool) {
 		return
 	}
 	if len(a.segs) > 0 && a.need() {
-		switch msgBox(a.hwnd, "書き出される内容が変わらないように、区間を反転して切り替えますか？\n\n"+
-			"はい: 反転する\nいいえ: 区間を消して切り替える\nキャンセル: 何もしない", mbYesNoCancel|mbIconWarn) {
+		switch msgBox(a.hwnd, i18n.T("msg.mode_switch"), mbYesNoCancel|mbIconWarn) {
 		case idYes:
 			a.segs = core.Complement(a.segs, 0, len(a.bounds)-1)
 		case idNo:
@@ -1225,6 +1223,10 @@ func (a *App) onCommand(id int) {
 		a.saveProject(true)
 	case idMenuExit:
 		call(pPostMessageW, a.hwnd, wmClose, 0, 0)
+	case idMenuLangJa:
+		a.setLanguage("ja")
+	case idMenuLangEn:
+		a.setLanguage("en")
 	}
 }
 
@@ -1296,7 +1298,7 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 		if id == idFormat && wp>>16 == 1 { // CBN_SELCHANGE
 			a.markDirty()
 		}
-		if id >= idOpen && id <= idCancel || id >= idModeKeep && id <= idMenuExit {
+		if id >= idOpen && id <= idCancel || id >= idModeKeep && id <= idMenuLangEn {
 			a.onCommand(id)
 			call(pSetFocus, hwnd) // ボタンにフォーカスを残さずキー操作を有効に保つ
 		}
@@ -1373,6 +1375,7 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 func main() {
 	runtime.LockOSThread()
 	a := A
+	initLang()
 	call(pSetProcessDPIAware)
 	hInst := call(pGetModuleHandleW, 0)
 	icc := INITCOMMONCONTROLSEX{Size: 8, ICC: 0xFFFF}
@@ -1396,18 +1399,18 @@ func main() {
 	}
 	wc.CbSize = uint32(unsafe.Sizeof(wc))
 	if call(pRegisterClassExW, uintptr(unsafe.Pointer(&wc))) == 0 {
-		msgBox(0, "ウィンドウクラスの登録に失敗しました", mbIconError)
+		msgBox(0, i18n.T("msg.register_class_failed"), mbIconError)
 		return
 	}
 	a.hwnd = call(pCreateWindowExW, wsExAcceptFile, uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(w16(appName))),
 		uintptr(wsOverlapped|wsClipChild|wsClipSibling), cwUseDefault, cwUseDefault, uintptr(a.S(1020)), uintptr(a.S(800)),
 		0, 0, hInst, 0)
 	if a.hwnd == 0 {
-		msgBox(0, "ウィンドウを作成できません", mbIconError)
+		msgBox(0, i18n.T("msg.create_window_failed"), mbIconError)
 		return
 	}
 	a.createControls()
-	a.createMenu()
+	a.applyTexts()
 	a.ready = true
 	var rc RECT
 	call(pGetClientRect, a.hwnd, uintptr(unsafe.Pointer(&rc)))

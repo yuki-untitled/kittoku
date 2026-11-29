@@ -4,8 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"github.com/yuki-untitled/kittoku/i18n"
 	"io"
 	"os"
 	"path/filepath"
@@ -25,7 +25,7 @@ const ProjectFormat = 1
 const ProjectExt = ".ktk"
 
 // ErrProjectTooNew は、新しい kittoku で保存された、読めない形式のプロジェクトファイルを表す。
-var ErrProjectTooNew = errors.New("新しいバージョンの kittoku で保存されたプロジェクトです。kittoku を更新してください")
+var ErrProjectTooNew = i18n.Err("err.project_too_new")
 
 // Project はプロジェクトファイルの中身。
 // 仕様: docs/spec/project-file.md#保存する内容
@@ -151,17 +151,17 @@ func LoadProject(projPath string) (*Project, error) {
 		Format int `json:"format"`
 	}
 	if err := json.Unmarshal(d, &head); err != nil {
-		return nil, fmt.Errorf("プロジェクトファイルを読めません: %w", err)
+		return nil, i18n.Wrap(err, "err.project_read")
 	}
 	if head.Format > ProjectFormat {
 		return nil, ErrProjectTooNew
 	}
 	if head.Format < 1 {
-		return nil, errors.New("プロジェクトファイルではないか、形式の版が書かれていません")
+		return nil, i18n.Err("err.project_no_format")
 	}
 	var p Project
 	if err := json.Unmarshal(d, &p); err != nil {
-		return nil, fmt.Errorf("プロジェクトファイルを読めません: %w", err)
+		return nil, i18n.Wrap(err, "err.project_read")
 	}
 	if p.Mode != ModeRemove {
 		p.Mode = ModeKeep
@@ -248,13 +248,13 @@ func ParseTime(s string) (float64, error) {
 	s = strings.TrimSpace(s)
 	parts := strings.Split(s, ":")
 	if s == "" || len(parts) > 3 {
-		return 0, fmt.Errorf("時刻の書き方が正しくありません: %q", s)
+		return 0, i18n.Err("err.time_format", strconv.Quote(s))
 	}
 	var total float64
 	for i, part := range parts {
 		v, err := strconv.ParseFloat(part, 64)
 		if err != nil || v < 0 || (i > 0 && v >= 60) || (i < len(parts)-1 && strings.Contains(part, ".")) {
-			return 0, fmt.Errorf("時刻の書き方が正しくありません: %q", s)
+			return 0, i18n.Err("err.time_format", strconv.Quote(s))
 		}
 		total = total*60 + v
 	}

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"github.com/yuki-untitled/kittoku/i18n"
 	"io"
 	"os"
 	"sort"
@@ -117,7 +118,7 @@ func detectFormat(path string) (psize, hdr int, origin int64, err error) {
 			}
 		}
 	}
-	err = errors.New("MPEG-TSとして認識できません(同期バイト0x47が見つかりません)")
+	err = i18n.Err("err.not_ts")
 	return
 }
 
@@ -376,7 +377,7 @@ func Scan(path string, progress func(float64), cancel func() bool) (*TSInfo, err
 	}
 	info.Total = (st.Size() - info.Origin) / int64(psize)
 	if info.Total < 8 {
-		return nil, errors.New("ファイルが小さすぎます")
+		return nil, i18n.Err("err.too_small")
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -440,7 +441,7 @@ func Scan(path string, progress func(float64), cancel func() bool) (*TSInfo, err
 		}
 	}
 	if len(cands) == 0 {
-		return nil, errors.New("映像ストリームが見つかりません(PAT/PMT未検出、または映像なし)")
+		return nil, i18n.Err("err.no_video")
 	}
 	sort.Slice(cands, func(a, b int) bool {
 		if cands[a].cnt != cands[b].cnt {
@@ -560,11 +561,10 @@ func Scan(path string, progress func(float64), cancel func() bool) (*TSInfo, err
 	finalize()
 
 	if len(kfs) == 0 {
-		msg := "キーフレームが検出できませんでした"
 		if info.Scrambled {
-			msg += "(スクランブル=暗号化された映像です。無劣化カットできません)"
+			return nil, i18n.Err("err.no_keyframe_scrambled")
 		}
-		return nil, errors.New(msg)
+		return nil, i18n.Err("err.no_keyframe")
 	}
 	for _, k := range kfs {
 		t := float64(k.upts-firstPTS) / 90000.0
@@ -699,7 +699,7 @@ func Export(info *TSInfo, segs [][2]int64, outPath string, outPSize int, progres
 		}
 	}
 	if totalBytes == 0 {
-		return 0, errors.New("書き出す範囲がありません")
+		return 0, i18n.Err("err.nothing_to_export")
 	}
 	src, err := os.Open(info.Path)
 	if err != nil {

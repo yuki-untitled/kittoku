@@ -10,6 +10,7 @@ import (
 	"unsafe"
 
 	"github.com/yuki-untitled/kittoku/core"
+	"github.com/yuki-untitled/kittoku/i18n"
 )
 
 var (
@@ -17,35 +18,60 @@ var (
 	pCreatePopupMenu = user32.NewProc("CreatePopupMenu")
 	pAppendMenuW     = user32.NewProc("AppendMenuW")
 	pSetMenu         = user32.NewProc("SetMenu")
+	pGetMenu         = user32.NewProc("GetMenu")
+	pDestroyMenu     = user32.NewProc("DestroyMenu")
+	pDrawMenuBar     = user32.NewProc("DrawMenuBar")
 )
 
 const (
 	mfString    = 0x0
 	mfPopup     = 0x10
 	mfSeparator = 0x800
+	mfChecked   = 0x8
 	mbOKCancel  = 0x1
 	idOK        = 1
 	vkControl   = 0x11
 	vkShift     = 0x10
 )
 
-const projFilter = "kittoku プロジェクト (*.ktk)|*.ktk|すべてのファイル (*.*)|*.*"
+func projFilter() string {
+	return i18n.T("filter.project") + " (*.ktk)|*.ktk|" + i18n.T("filter.all") + " (*.*)|*.*"
+}
 
+// createMenu はメニューバーを作り直す（言語を切り替えたときにも呼ぶ）。
+// 仕様: docs/spec/gui.md#メニュー
+// 仕様: docs/spec/i18n.md#切り替え
 func (a *App) createMenu() {
-	file := call(pCreatePopupMenu)
-	add := func(id int, s string) {
-		call(pAppendMenuW, file, mfString, uintptr(id), uintptr(unsafe.Pointer(w16(s))))
+	add := func(m uintptr, flags uintptr, id int, s string) {
+		call(pAppendMenuW, m, flags, uintptr(id), uintptr(unsafe.Pointer(w16(s))))
 	}
-	add(idOpen, "ファイルを開く…\tCtrl+O")
-	add(idMenuOpenProj, "プロジェクトを開く…")
+	file := call(pCreatePopupMenu)
+	add(file, mfString, idOpen, i18n.T("menu.open"))
+	add(file, mfString, idMenuOpenProj, i18n.T("menu.open_project"))
 	call(pAppendMenuW, file, mfSeparator, 0, 0)
-	add(idMenuSave, "プロジェクトを保存\tCtrl+S")
-	add(idMenuSaveAs, "名前を付けて保存…\tCtrl+Shift+S")
+	add(file, mfString, idMenuSave, i18n.T("menu.save"))
+	add(file, mfString, idMenuSaveAs, i18n.T("menu.save_as"))
 	call(pAppendMenuW, file, mfSeparator, 0, 0)
-	add(idMenuExit, "終了")
+	add(file, mfString, idMenuExit, i18n.T("menu.exit"))
+
+	lang := call(pCreatePopupMenu)
+	for _, l := range languages {
+		flags := uintptr(mfString)
+		if l.code == i18n.Lang() {
+			flags |= mfChecked
+		}
+		add(lang, flags, l.id, l.name)
+	}
+
 	bar := call(pCreateMenu)
-	call(pAppendMenuW, bar, mfPopup, file, uintptr(unsafe.Pointer(w16("ファイル(&F)"))))
+	call(pAppendMenuW, bar, mfPopup, file, uintptr(unsafe.Pointer(w16(i18n.T("menu.file")))))
+	call(pAppendMenuW, bar, mfPopup, lang, uintptr(unsafe.Pointer(w16(langMenuTitle))))
+	old := call(pGetMenu, a.hwnd)
 	call(pSetMenu, a.hwnd, bar)
+	if old != 0 {
+		call(pDestroyMenu, old)
+	}
+	call(pDrawMenuBar, a.hwnd)
 }
 
 // updateTitle は、プロジェクト（無ければ元ファイル）の名前と、未保存の印をタイトルに出す。
@@ -81,8 +107,7 @@ func (a *App) confirmDiscard() bool {
 	if !a.dirty || !a.need() {
 		return true
 	}
-	switch msgBox(a.hwnd, "区間や設定の変更が保存されていません。プロジェクトを保存しますか？\n\n"+
-		"はい: 保存する\nいいえ: 保存しない\nキャンセル: 戻る", mbYesNoCancel|mbIconWarn) {
+	switch msgBox(a.hwnd, i18n.T("msg.unsaved"), mbYesNoCancel|mbIconWarn) {
 	case idYes:
 		return a.saveProject(false)
 	case idNo:
@@ -103,7 +128,7 @@ func (a *App) outFormatIndex() int {
 // 仕様: docs/spec/project-file.md#保存
 func (a *App) saveProject(as bool) bool {
 	if !a.need() {
-		msgBox(a.hwnd, "保存する内容がありません。先にファイルを開いてください。", mbIconWarn)
+		msgBox(a.hwnd, i18n.T("msg.nothing_to_save"), mbIconWarn)
 		return false
 	}
 	path := a.projPath
@@ -113,7 +138,7 @@ func (a *App) saveProject(as bool) bool {
 		if a.projPath != "" {
 			initial = a.projPath
 		}
-		path = fileDialog(a.hwnd, true, "プロジェクトを保存", projFilter, initial, strings.TrimPrefix(core.ProjectExt, "."))
+		path = fileDialog(a.hwnd, true, i18n.T("dlg.save_project"), projFilter(), initial, strings.TrimPrefix(core.ProjectExt, "."))
 		if path == "" {
 			return false
 		}
@@ -129,7 +154,7 @@ func (a *App) saveProject(as bool) bool {
 		p.Segments = append(p.Segments, core.NewSegment(a.bounds, s[0], s[1]))
 	}
 	if err := core.SaveProject(path, a.info.Path, p); err != nil {
-		msgBox(a.hwnd, "プロジェクトを保存できませんでした:\n"+err.Error(), mbIconError)
+		msgBox(a.hwnd, i18n.T("msg.save_failed", err), mbIconError)
 		return false
 	}
 	a.projPath, a.dirty = path, false
@@ -141,7 +166,7 @@ func (a *App) onOpenProject() {
 	if a.busy || !a.confirmDiscard() {
 		return
 	}
-	if p := fileDialog(a.hwnd, false, "プロジェクトを開く", projFilter, "", ""); p != "" {
+	if p := fileDialog(a.hwnd, false, i18n.T("dlg.open_project"), projFilter(), "", ""); p != "" {
 		a.openProject(p)
 	}
 }
@@ -160,8 +185,8 @@ func (a *App) openProject(proj string) {
 	src := p.FindSource(proj)
 	relocated := false
 	if src == "" {
-		msgBox(a.hwnd, "元ファイルが見つかりません。元ファイルの場所を選んでください。\n\n"+p.Source.AbsPath, mbIconWarn)
-		src = fileDialog(a.hwnd, false, "元ファイルを選択", tsFilter, "", "")
+		msgBox(a.hwnd, i18n.T("msg.source_missing", p.Source.AbsPath), mbIconWarn)
+		src = fileDialog(a.hwnd, false, i18n.T("dlg.pick_source"), tsFilter(), "", "")
 		if src == "" {
 			return
 		}
@@ -172,8 +197,7 @@ func (a *App) openProject(proj string) {
 		msgBox(a.hwnd, err.Error(), mbIconError)
 		return
 	}
-	if !ok && msgBox(a.hwnd, "元ファイルが保存時と異なります。区間の位置がずれている可能性があります。\n\n続けますか？",
-		mbOKCancel|mbIconWarn) != idOK {
+	if !ok && msgBox(a.hwnd, i18n.T("msg.source_differs"), mbOKCancel|mbIconWarn) != idOK {
 		return
 	}
 	a.openSource(src, func() {
