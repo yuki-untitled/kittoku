@@ -866,8 +866,8 @@ func (a *App) startThumb() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		out, err := hiddenCmd(ctx, ff, "-v", "error", "-ss", fmt.Sprintf("%.3f", t), "-i", path, "-an", "-sn",
-			"-frames:v", "1", "-vf", fmt.Sprintf("scale=%d:-2", wd), "-f", "image2pipe", "-vcodec", "ppm", "-").Output()
+		// 仕様: docs/spec/bugs/000_preview-aspect-ratio.md
+		out, err := hiddenCmd(ctx, ff, previewArgs(path, t, wd)...).Output()
 		if err != nil {
 			return
 		}

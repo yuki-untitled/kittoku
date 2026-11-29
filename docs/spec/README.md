@@ -12,7 +12,7 @@
 | [remove-mode.md](remove-mode.md) | 消す区間の指定 | 含む | 未実装 |
 | [project-file.md](project-file.md) | 区間や設定の保存・読み込み | 含む | 未実装 |
 | [cli.md](cli.md) | コマンドライン版 | 含む | 確認用の簡易版のみ |
-| [preview.md](preview.md) | プレビューとサムネイル一覧 | 含む | 一部実装済み（4:3 の不具合あり） |
+| [preview.md](preview.md) | プレビューとサムネイル一覧 | 含む | 一部実装済み（縦横比は修正済み。サムネイル一覧・インターレース対策は未実装） |
 | [smart-cut.md](smart-cut.md) | 端だけ再エンコードして、フレーム単位で切る | 含む | 未実装 |
 | [convert.md](convert.md) | MP4 への入れ替え・変換 | 含む | 未実装 |
 | [cm-detect.md](cm-detect.md) | CM の自動検出（手がかり選択式） | 未定 | 未実装 |
@@ -22,5 +22,5 @@
 ## バグ
 | 仕様 | 内容 | 状態 |
 |---|---|---|
-| [bugs/000_preview-aspect-ratio.md](bugs/000_preview-aspect-ratio.md) | 地デジ・AVCHD のプレビューが 4:3 で表示される | 未修正 |
+| [bugs/000_preview-aspect-ratio.md](bugs/000_preview-aspect-ratio.md) | 地デジ・AVCHD のプレビューが 4:3 で表示される | 修正済み・自動テストあり（ffmpeg がある環境のみ） |
 | [bugs/001_partial-audio-at-cut-start.md](bugs/001_partial-audio-at-cut-start.md) | 切り出したファイルの先頭に、半端な音声データが入る | 修正済み（地デジ AAC のフレームのずれは実害なしとして残す） |
