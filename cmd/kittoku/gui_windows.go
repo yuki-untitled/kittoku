@@ -263,6 +263,7 @@ const (
 	idMenuExit
 	idMenuLangJa
 	idMenuLangEn
+	idMenuThumbs
 	idSmart
 	idCodec
 	idQuality
@@ -351,6 +352,11 @@ type App struct {
 	// MP4 に変換するときの、かんたん設定の行
 	lblConv, cmbCodec, cmbQuality, cmbRes, lblCodecNote uintptr
 	rcPreview, rcPos, rcTL, rcSel                       RECT
+	// サムネイル一覧。仕様: docs/spec/preview.md#サムネイル一覧
+	rcStrip    RECT
+	showThumbs bool
+	stripImgs  map[stripKey]*thumbImg
+	stripSeq   int
 
 	info   *core.TSInfo
 	bounds []core.KF
@@ -379,7 +385,7 @@ type App struct {
 	lastPBPos int
 }
 
-var A = &App{q: make(chan func(), 1024), btn: map[int]uintptr{}}
+var A = &App{q: make(chan func(), 1024), btn: map[int]uintptr{}, stripImgs: map[stripKey]*thumbImg{}}
 
 func (a *App) S(v int) int { return v * a.dpi / 96 }
 
@@ -504,6 +510,11 @@ func (a *App) layout(w, h int) {
 	a.rcPos = RECT{int32(m), int32(y), int32(w - m - S(150)), int32(y + S(32))}
 	mv(a.btn[idSmart], w-m-S(140), y+S(5), S(140), S(24))
 	top := S(68)
+	a.rcStrip = RECT{}
+	if a.showThumbs {
+		y -= S(4) + S(84)
+		a.rcStrip = RECT{int32(m), int32(y), int32(w - m), int32(y + S(84))}
+	}
 	a.rcPreview = RECT{int32(m), int32(top), int32(w - m), int32(y - S(4))}
 	if a.rcPreview.Bottom < a.rcPreview.Top+int32(S(60)) {
 		a.rcPreview.Bottom = a.rcPreview.Top + int32(S(60))
@@ -512,6 +523,13 @@ func (a *App) layout(w, h int) {
 }
 
 func (a *App) invalidate() { call(pInvalidateRect, a.hwnd, 0, 0) }
+
+// relayout は、いまのウィンドウの大きさで並べ直す。
+func (a *App) relayout() {
+	var rc RECT
+	call(pGetClientRect, a.hwnd, uintptr(unsafe.Pointer(&rc)))
+	a.layout(int(rc.Right), int(rc.Bottom))
+}
 
 // ------------------------------------------------------------------
 // 描画
@@ -557,18 +575,8 @@ func (a *App) draw(dc uintptr, w, h int) {
 	// プレビュー
 	p := a.rcPreview
 	fillRect(dc, int(p.Left), int(p.Top), int(p.Right), int(p.Bottom), rgb(17, 17, 17))
-	pw, ph := int(p.Right-p.Left), int(p.Bottom-p.Top)
 	if a.thumb != nil && a.thumb.w > 0 {
-		sc := float64(pw) / float64(a.thumb.w)
-		if s2 := float64(ph) / float64(a.thumb.h); s2 < sc {
-			sc = s2
-		}
-		dw, dh := int(float64(a.thumb.w)*sc), int(float64(a.thumb.h)*sc)
-		bi := BITMAPINFOHEADER{Size: 40, Width: int32(a.thumb.w), Height: -int32(a.thumb.h), Planes: 1, BitCount: 24}
-		call(pSetStretchBltMode, dc, 4)
-		call(pStretchDIBits, dc, uintptr(int(p.Left)+(pw-dw)/2), uintptr(int(p.Top)+(ph-dh)/2), uintptr(dw), uintptr(dh),
-			0, 0, uintptr(a.thumb.w), uintptr(a.thumb.h),
-			uintptr(unsafe.Pointer(&a.thumb.bgr[0])), uintptr(unsafe.Pointer(&bi)), 0, srcCopy)
+		drawImage(dc, a.thumb, p)
 	} else {
 		call(pSelectObject, dc, a.font)
 		call(pSetTextColor, dc, rgb(170, 170, 170))
@@ -582,6 +590,7 @@ func (a *App) draw(dc uintptr, w, h int) {
 		}
 		drawText(dc, msg, p, dtCenter|dtVCenter|dtSingleLine)
 	}
+	a.drawStrip(dc)
 
 	if a.info == nil || len(a.bounds) == 0 {
 		return
@@ -804,6 +813,7 @@ func (a *App) openSource(path string, after func()) {
 	a.setBusy(true)
 	a.cancel.Store(false)
 	a.info, a.bounds, a.segs, a.thumb = nil, nil, nil, nil
+	a.stripImgs = map[stripKey]*thumbImg{}
 	a.refreshList()
 	setText(a.lblFile, filepath.Base(path))
 	setText(a.lblInfo, i18n.T("info.scanning"))
@@ -914,47 +924,22 @@ func (a *App) startThumb() {
 	}
 	a.thumbSeq++
 	seq := a.thumbSeq
-	var args func(path string, wd int) []string
-	if a.smart && a.fr != nil {
-		d := min(a.cur, a.fr.Len()-1) // 末尾では最後のフレーム
-		pts, t := a.fr.Disp[d].PTS%(1<<33), a.fr.Time(d)
-		args = func(path string, wd int) []string { return previewFrameArgs(path, t, pts, wd) }
-	} else {
-		t := a.bounds[a.cur].T
-		if a.cur == len(a.bounds)-1 {
-			t -= 0.2
-		} else {
-			t += 0.05
-		}
-		t = max(t, 0)
-		args = func(path string, wd int) []string { return previewArgs(path, t, wd) }
-	}
+	args := a.frameArgs(a.cur)
 	ph := int(a.rcPreview.Bottom - a.rcPreview.Top)
-	wd := ph * 16 / 9
-	if wd < 320 {
-		wd = 320
-	}
-	if wd > 1280 {
-		wd = 1280
-	}
+	wd := min(max(ph*16/9, 320), 1280)
 	path, ff := a.info.Path, a.ffmpeg
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
 		// 仕様: docs/spec/bugs/000_preview-aspect-ratio.md
-		out, err := hiddenCmd(ctx, ff, args(path, wd)...).Output()
-		if err != nil {
-			return
-		}
-		img := decodePPM(out)
-		if img == nil {
-			return
-		}
+		img := grab(ff, path, args(path, wd))
 		a.post(func() {
-			if seq == a.thumbSeq {
+			if seq != a.thumbSeq {
+				return
+			}
+			if img != nil {
 				a.thumb = img
 				a.invalidate()
 			}
+			a.startStrip() // 一覧は、プレビューのあとに取得する
 		})
 	}()
 }
@@ -1279,6 +1264,8 @@ func (a *App) onCommand(id int) {
 		a.setLanguage("ja")
 	case idMenuLangEn:
 		a.setLanguage("en")
+	case idMenuThumbs:
+		a.toggleThumbs()
 	case idSmart:
 		a.setSmart(sendMsg(a.btn[idSmart], bmGetCheck, 0, 0) == 1)
 	}
@@ -1342,7 +1329,7 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 	case wmGetMinMax:
 		if a.dpi > 0 {
 			mm := (*[10]int32)(unsafe.Pointer(lp))
-			mm[6], mm[7] = int32(a.S(980)), int32(a.S(700))
+			mm[6], mm[7] = int32(a.S(980)), int32(a.S(760))
 		}
 		return 0
 	case wmDpiChanged:
@@ -1381,6 +1368,9 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 	case wmLButtonDown:
 		x, y := int(int16(lp&0xFFFF)), int(int16((lp>>16)&0xFFFF))
 		call(pSetFocus, hwnd)
+		if a.stripClick(x, y) {
+			return 0
+		}
 		if x >= int(a.rcTL.Left) && x <= int(a.rcTL.Right) && y >= int(a.rcTL.Top) && y <= int(a.rcTL.Bottom) {
 			a.dragging = true
 			call(pSetCapture, hwnd)
@@ -1440,6 +1430,7 @@ func main() {
 	runtime.LockOSThread()
 	a := A
 	initLang()
+	a.showThumbs = !loadSettings().HideThumbs
 	call(pSetProcessDPIAware)
 	hInst := call(pGetModuleHandleW, 0)
 	icc := INITCOMMONCONTROLSEX{Size: 8, ICC: 0xFFFF}

@@ -124,7 +124,7 @@ func TestPreviewFrameExact(t *testing.T) {
 		if err != nil {
 			t.Fatalf("フレーム %d: %v", n, err)
 		}
-		sel := fmt.Sprintf("select='eq(pts\\,%d)',scale=%d:'trunc(%d*ih/(iw*sar)/2)*2',setsar=1", pts[n], wd, wd)
+		sel := fmt.Sprintf("select='eq(pts\\,%d)',%s,%s", pts[n], deint, scaleFilter(wd)) // 進行の映像なので、解除は何もしない
 		want, err := exec.Command(ff, "-v", "error", "-copyts", "-i", src, "-frames:v", "1", "-vf", sel, "-f", "image2pipe", "-vcodec", "ppm", "-").Output()
 		if err != nil {
 			t.Fatal(err)

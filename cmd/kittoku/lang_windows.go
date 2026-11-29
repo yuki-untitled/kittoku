@@ -39,6 +39,8 @@ var buttonKeys = map[int]string{
 
 type settings struct {
 	Lang string `json:"lang,omitempty"`
+	// HideThumbs: サムネイル一覧を隠す。仕様: docs/spec/preview.md#サムネイル一覧
+	HideThumbs bool `json:"hide_thumbs,omitempty"`
 }
 
 // settingsPath は利用者ごとの設定ファイル（%APPDATA%\kittoku\settings.json）。

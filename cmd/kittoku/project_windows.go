@@ -63,8 +63,16 @@ func (a *App) createMenu() {
 		add(lang, flags, l.id, l.name)
 	}
 
+	view := call(pCreatePopupMenu)
+	thumbs := uintptr(mfString)
+	if a.showThumbs {
+		thumbs |= mfChecked
+	}
+	add(view, thumbs, idMenuThumbs, i18n.T("menu.thumbs"))
+
 	bar := call(pCreateMenu)
 	call(pAppendMenuW, bar, mfPopup, file, uintptr(unsafe.Pointer(w16(i18n.T("menu.file")))))
+	call(pAppendMenuW, bar, mfPopup, view, uintptr(unsafe.Pointer(w16(i18n.T("menu.view")))))
 	call(pAppendMenuW, bar, mfPopup, lang, uintptr(unsafe.Pointer(w16(langMenuTitle))))
 	old := call(pGetMenu, a.hwnd)
 	call(pSetMenu, a.hwnd, bar)

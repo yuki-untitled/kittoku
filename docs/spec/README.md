@@ -12,7 +12,7 @@
 | [remove-mode.md](remove-mode.md) | 消す区間の指定 | 含む | Windows・CLI で実装済み・自動テストあり |
 | [project-file.md](project-file.md) | 区間や設定の保存・読み込み | 含む | Windows・CLI で実装済み・自動テストあり |
 | [cli.md](cli.md) | コマンドライン版 | 含む | 実装済み・自動テストあり（`detect-cm`・`convert` は各機能と一緒に追加） |
-| [preview.md](preview.md) | プレビューとサムネイル一覧 | 含む | 一部実装済み（縦横比・フレーム単位のプレビューは実装済み。サムネイル一覧・インターレース対策は未実装） |
+| [preview.md](preview.md) | プレビューとサムネイル一覧 | 含む | Windows で実装済み（縦横比・インターレース対策・フレーム単位のプレビューと、サムネイル一覧の並べ方は自動テストあり。一覧の表示とクリックは実機で未確認） |
 | [smart-cut.md](smart-cut.md) | 端だけ再エンコードして、フレーム単位で切る | 含む | MPEG-2 は core・CLI・Windows の画面で実装済み（受入基準 1〜7・9 を自動テストで確認）。H.264 と受入基準 12（実機の確認）は未 |
 | [convert.md](convert.md) | MP4 への入れ替え・変換 | 含む | 初版の範囲（入れ替え・かんたん設定）を core・CLI・Windows の画面で実装済み。詳細設定などは v0.2 以降 |
 | [cm-detect.md](cm-detect.md) | CM の自動検出（手がかり選択式） | 未定 | 未実装 |
