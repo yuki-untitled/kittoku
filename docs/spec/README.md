@@ -14,7 +14,7 @@
 | [cli.md](cli.md) | コマンドライン版 | 含む | 実装済み・自動テストあり（`detect-cm`・`convert` は各機能と一緒に追加） |
 | [preview.md](preview.md) | プレビューとサムネイル一覧 | 含む | 一部実装済み（縦横比・フレーム単位のプレビューは実装済み。サムネイル一覧・インターレース対策は未実装） |
 | [smart-cut.md](smart-cut.md) | 端だけ再エンコードして、フレーム単位で切る | 含む | MPEG-2 は core・CLI・Windows の画面で実装済み（受入基準 1〜7・9 を自動テストで確認）。H.264 と受入基準 12（実機の確認）は未 |
-| [convert.md](convert.md) | MP4 への入れ替え・変換 | 含む | 未実装 |
+| [convert.md](convert.md) | MP4 への入れ替え・変換 | 含む | 初版の範囲（入れ替え・かんたん設定）を core・CLI・Windows の画面で実装済み。詳細設定などは v0.2 以降 |
 | [cm-detect.md](cm-detect.md) | CM の自動検出（手がかり選択式） | 未定 | 未実装 |
 | [release.md](release.md) | 配布（Windows / Mac、ffmpeg 同梱） | 含む | 未実装 |
 | [sample-tests.md](sample-tests.md) | 実際の録画を使うテスト（録画はリポジトリに入れない） | 含む | 実装済み（読み込み・切り出し・プレビューのテスト） |

@@ -150,6 +150,9 @@ func (a *App) saveProject(as bool) bool {
 	if a.removeMode {
 		p.Mode = core.ModeRemove
 	}
+	if co := a.convertOptions(); outFormats[a.outFormatIndex()].id == "mp4" {
+		p.Output.Codec, p.Output.Quality, p.Output.HD720 = co.Codec, co.Quality, co.HD720
+	}
 	// スマートカットのときは、フレーム単位の位置を保存する。仕様: docs/spec/project-file.md#保存する内容
 	p.Smart = a.smart && a.fr != nil
 	for _, s := range a.segs {
@@ -233,6 +236,22 @@ func (a *App) openProject(proj string) {
 				sendMsg(a.cmbFmt, cbSetCurSel, uintptr(i), 0)
 			}
 		}
+		for i, c := range convCodecs {
+			if c == p.Output.Codec {
+				sendMsg(a.cmbCodec, cbSetCurSel, uintptr(i), 0)
+			}
+		}
+		for i, q := range convQuality {
+			if q == p.Output.Quality {
+				sendMsg(a.cmbQuality, cbSetCurSel, uintptr(i), 0)
+			}
+		}
+		if p.Output.HD720 {
+			sendMsg(a.cmbRes, cbSetCurSel, 1, 0)
+		} else {
+			sendMsg(a.cmbRes, cbSetCurSel, 0, 0)
+		}
+		a.updateConvertRow()
 		a.projPath = proj
 		a.dirty = relocated // 元ファイルの場所を選び直したら、保存し直せるように未保存にする
 		a.refreshList()

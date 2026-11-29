@@ -264,6 +264,9 @@ const (
 	idMenuLangJa
 	idMenuLangEn
 	idSmart
+	idCodec
+	idQuality
+	idRes
 )
 
 // 出力形式。psize: 0=元と同じ / 188=TS / 192=M2TS系(BDAV, AVCHD)
@@ -278,6 +281,8 @@ var outFormats = []struct {
 	{"fmt.ts", 188, ".ts", "ts"},
 	{"fmt.m2ts", 192, ".m2ts", "m2ts"},
 	{"fmt.mts", 192, ".mts", "mts"},
+	{"fmt.mp4_remux", 0, ".mp4", "mp4-remux"}, // 仕様: docs/spec/convert.md#使い方
+	{"fmt.mp4", 0, ".mp4", "mp4"},
 }
 
 func tsFilter() string {
@@ -343,7 +348,9 @@ type App struct {
 	lblFile, lblInfo, lblStatus, pbar uintptr
 	list                              uintptr
 	lblFmt, cmbFmt                    uintptr
-	rcPreview, rcPos, rcTL, rcSel     RECT
+	// MP4 に変換するときの、かんたん設定の行
+	lblConv, cmbCodec, cmbQuality, cmbRes, lblCodecNote uintptr
+	rcPreview, rcPos, rcTL, rcSel                       RECT
 
 	info   *core.TSInfo
 	bounds []core.KF
@@ -436,6 +443,7 @@ func (a *App) createControls() {
 	sendMsg(a.btn[idModeKeep], bmSetCheck, 1, 0)
 	a.lblFmt = a.mk("STATIC", "", ssLeft|ssNoPrefix, 0)
 	a.cmbFmt = a.mk("COMBOBOX", "", cbsDropList|wsVScroll|wsTabStop, idFormat)
+	a.createConvertControls()
 	a.pbar = a.mk("msctls_progress32", "", 0, idProgress)
 	sendMsg(a.pbar, pbmSetRange32, 0, 1000)
 	a.lblStatus = a.mk("STATIC", "", ssLeft|ssNoPrefix|ssEndEllipsis, 0)
@@ -467,6 +475,8 @@ func (a *App) layout(w, h int) {
 	mv(a.btn[idRadioJoin], m+S(180), y+S(4), S(150), S(24))
 	mv(a.lblFmt, m+S(350), y+S(8), S(70), S(22))
 	mv(a.cmbFmt, m+S(424), y+S(3), S(300), S(240))
+	y -= S(34)
+	a.layoutConvert(m, y+S(2), w)
 	y -= S(100)
 	mv(a.list, m, y, w-2*m-S(100), S(96))
 	mv(a.btn[idDelSeg], w-m-S(92), y, S(92), S(30))
@@ -1054,7 +1064,11 @@ func (a *App) onExport() {
 	}
 	var jobs []job
 	initial := filepath.Join(filepath.Dir(src), base+"_cut"+ext)
-	out := fileDialog(a.hwnd, true, i18n.T("dlg.save_dest"), "MPEG-TS (*"+ext+")|*"+ext+"|"+i18n.T("filter.all")+" (*.*)|*.*", initial, strings.TrimPrefix(ext, "."))
+	kind := "MPEG-TS"
+	if isMP4(of.id) {
+		kind = "MP4"
+	}
+	out := fileDialog(a.hwnd, true, i18n.T("dlg.save_dest"), kind+" (*"+ext+")|*"+ext+"|"+i18n.T("filter.all")+" (*.*)|*.*", initial, strings.TrimPrefix(ext, "."))
 	if out == "" {
 		return
 	}
@@ -1095,6 +1109,16 @@ func (a *App) onExport() {
 		}
 		setText(a.lblStatus, i18n.T("status.done", strings.Join(outs, ", ")))
 		msgBox(a.hwnd, i18n.T("msg.export_done", strings.Join(outs, "\n")), mbIconInfo)
+	}
+	// MP4: 入れ替え・変換。仕様: docs/spec/convert.md
+	if isMP4(of.id) {
+		a.setBusy(false)
+		var cj []convJob
+		for _, j := range jobs {
+			cj = append(cj, convJob{j.out, a.timeRanges(j.segs)})
+		}
+		a.exportMP4(cj, finish)
+		return
 	}
 	// スマートカット: フレーム単位で書き出す。仕様: docs/spec/smart-cut.md#書き出しの結果
 	if a.smart && a.fr != nil {
@@ -1329,8 +1353,14 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 		return 0
 	case wmCommand:
 		id := int(wp & 0xFFFF)
-		if id == idFormat && wp>>16 == 1 { // CBN_SELCHANGE
-			a.markDirty()
+		if wp>>16 == 1 { // CBN_SELCHANGE
+			switch id {
+			case idFormat:
+				a.onFormatChange()
+			case idCodec, idQuality, idRes:
+				a.updateConvertRow()
+				a.markDirty()
+			}
 		}
 		if id >= idOpen && id <= idCancel || id >= idModeKeep && id <= idSmart {
 			a.onCommand(id)

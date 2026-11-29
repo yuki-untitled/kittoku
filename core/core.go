@@ -48,6 +48,7 @@ type TSInfo struct {
 	PCRPID    int // PCR を運ぶ PID（映像と同じこともある）
 	Keyframes []KF
 	Duration  float64
+	FirstPTS  int64 // 映像の最初の PTS（90kHz の生の値）。時刻 0 の位置
 	Scrambled bool
 	psi       map[int][]psiEnt
 	pcrPkt    []int64 // PCRを含むパケット番号
@@ -575,6 +576,7 @@ func Scan(path string, progress func(float64), cancel func() bool) (*TSInfo, err
 		info.Keyframes = append(info.Keyframes, KF{k.pkt, t})
 	}
 	info.Duration = float64(lastUPTS-firstPTS)/90000.0 + 1.0/30.0
+	info.FirstPTS = firstPTS % (1 << 33)
 	return info, nil
 }
 

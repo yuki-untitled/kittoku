@@ -26,6 +26,8 @@ The names are Japanese wordplay: *kittoku* means "cut it now", and *tottoku* mea
 4. Choose the output format (Same as source / TS .ts / M2TS .m2ts / MTS·AVCHD .mts)
 5. Click "Export" (one file per segment, or join them into one file)
 
+**Export to MP4**: choose "MP4 (convert, smaller)" as the output format to re-encode with H.264 / H.265 / AV1 and save space (interlacing is removed automatically and the picture is shown at 16:9). H.264/H.265 video (such as AVCHD) can use "MP4 (remux, lossless)" to switch to MP4 without any quality loss. Subtitles and data broadcasting are not kept in MP4. Requires ffmpeg.
+
 **Smart cut** (MPEG-2 TV recordings): turn on "Smart cut" to the right of the position display, then ← / → move one frame at a time and cuts become frame-accurate (Ctrl + ← / → jumps between keyframes). Only a few frames around each cut are re-encoded; everything else stays lossless. Requires ffmpeg.
 
 If it is easier to pick the parts you do not want, such as commercials, switch the segment list to "Remove". Everything except the added segments is joined into one file.
@@ -75,6 +77,7 @@ kittoku-cli info recording.ts
 kittoku-cli cut recording.ts -o program.ts --remove --range 0:12:30-0:14:00 --range 0:27:00-0:28:30
 kittoku-cli cut --project recording.ktk -o program.ts
 kittoku-cli cut recording.ts -o program.ts --smart --remove --range 0:12:30.400-0:14:00.133 --join   # frame-accurate
+kittoku-cli convert recording.ts -o recording.mp4 --codec h264 --quality standard   # convert to MP4
 kittoku-cli --help
 ```
 

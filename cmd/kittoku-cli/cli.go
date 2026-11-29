@@ -42,14 +42,19 @@ type opts struct {
 	format  string
 	project string
 	lang    string
+	codec   string
+	quality string
 	set     map[string]bool // 書かれた指定（--join をプロジェクトより優先するかの判断などに使う）
 }
 
-var valueFlags = map[string]bool{"-o": true, "--range": true, "--format": true, "--project": true, "--lang": true}
+var valueFlags = map[string]bool{"-o": true, "--range": true, "--format": true, "--project": true, "--lang": true,
+	"--codec": true, "--quality": true}
 
 // 各コマンドで使える指定。仕様: docs/spec/cli.md#コマンド
 var allowed = map[string]map[string]bool{
 	"info": {"--keyframes": true, "--json": true, "--lang": true, "--quiet": true},
+	"convert": {"-o": true, "--range": true, "--remove": true, "--join": true, "--remux": true, "--codec": true,
+		"--quality": true, "--720p": true, "--overwrite": true, "--json": true, "--lang": true, "--quiet": true},
 	"cut": {"-o": true, "--range": true, "--remove": true, "--join": true, "--format": true, "--project": true, "--smart": true,
 		"--force": true, "--overwrite": true, "--json": true, "--lang": true, "--quiet": true},
 }
@@ -100,6 +105,10 @@ func parse(args []string) (*opts, error) {
 			o.project = val
 		case "--lang":
 			o.lang = val
+		case "--codec":
+			o.codec = val
+		case "--quality":
+			o.quality = val
 		}
 	}
 	return o, nil
@@ -140,6 +149,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			err = c.info()
 		case "cut":
 			err = c.cut()
+		case "convert":
+			err = c.convert()
 		}
 	}
 	switch {
@@ -546,4 +557,98 @@ func sameFile(a, b string) bool {
 	x, e1 := os.Stat(a)
 	y, e2 := os.Stat(b)
 	return e1 == nil && e2 == nil && os.SameFile(x, y)
+}
+
+// convert: MP4 への入れ替え・変換（かんたん設定）。区間を書かなければ全体。
+// 仕様: docs/spec/cli.md#convert-の指定
+// 仕様: docs/spec/convert.md
+func (c *cli) convert() error {
+	o := c.o
+	if o.output == "" {
+		return usage("cli.err.missing_output")
+	}
+	opt := core.ConvertOptions{Remux: o.set["--remux"], Codec: o.codec, Quality: o.quality, HD720: o.set["--720p"]}
+	if opt.Codec == "" {
+		opt.Codec = "h264"
+	}
+	if opt.Quality == "" {
+		opt.Quality = "standard"
+	}
+	switch opt.Codec {
+	case "h264", "hevc", "av1":
+	default:
+		return usage("cli.err.bad_codec", opt.Codec)
+	}
+	switch opt.Quality {
+	case "high", "standard", "small":
+	default:
+		return usage("cli.err.bad_quality", opt.Quality)
+	}
+	var times [][2]float64
+	for _, r := range o.ranges {
+		t, err := parseRange(r)
+		if err != nil {
+			return err
+		}
+		times = append(times, t)
+	}
+	src, err := c.oneFile()
+	if err != nil {
+		return err
+	}
+	if opt.FFmpeg = core.FindFFmpeg(); opt.FFmpeg == "" {
+		return i18n.Err("err.no_ffmpeg_convert")
+	}
+	info, err := c.scan(src)
+	if err != nil {
+		return err
+	}
+	if opt.Remux {
+		if err := core.CanRemux(info); err != nil {
+			return err
+		}
+	}
+	var ranges []core.TimeRange
+	switch {
+	case len(times) == 0:
+		ranges = []core.TimeRange{{Start: 0, End: info.Duration}}
+	case o.set["--remove"]:
+		for _, t := range core.Complement(times, 0, info.Duration) {
+			ranges = append(ranges, core.TimeRange{Start: t[0], End: t[1]})
+		}
+	default:
+		for _, t := range times {
+			ranges = append(ranges, core.TimeRange{Start: t[0], End: min(t[1], info.Duration)})
+		}
+	}
+	if len(ranges) == 0 {
+		return i18n.Err("err.nothing_to_export")
+	}
+	// 字幕・データ放送は MP4 に入らない。CLI では確かめずに、警告だけ出して続ける
+	if si, err := core.ProbeSource(c.ctx, opt.FFmpeg, src); err == nil && si.LosesData() {
+		fmt.Fprintln(c.stderr, i18n.T("cli.warning", i18n.T("msg.loses_data")))
+	}
+	outs, err := c.outputs(src, len(ranges), o.set["--join"])
+	if err != nil {
+		return err
+	}
+	var results []cutResult
+	for n, out := range outs {
+		rs := ranges
+		if len(outs) > 1 {
+			rs = ranges[n : n+1]
+		}
+		err := core.Convert(c.ctx, info, rs, out, opt, c.progress("cli.progress.export", n+1, len(outs), filepath.Base(out)))
+		c.endProgress()
+		if err != nil {
+			return err
+		}
+		var size int64
+		if st, err := os.Stat(out); err == nil {
+			size = st.Size()
+		}
+		results = append(results, cutResult{Path: out, Bytes: size})
+		c.done(out)
+	}
+	return c.report(results)
 }

@@ -365,3 +365,25 @@ func TestSmartCut(t *testing.T) {
 		})
 	}
 }
+
+func TestConvert(t *testing.T) {
+	// 仕様: docs/spec/cli.md#convert-の指定
+	src := testSource(t)
+	dir := t.TempDir()
+	out := filepath.Join(dir, "out.mp4")
+	r := runCLI(t, nil, "convert", src, "-o", out, "--range", "1-3", "--range", "5-6", "--join", "--quality", "small", "--json")
+	if r.code != 0 {
+		t.Fatalf("終了コード %d: %s", r.code, r.stderr)
+	}
+	o, _ := exec.Command("ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_name", "-of", "default=nw=1", out).Output()
+	if !strings.Contains(string(o), "codec_name=h264") || !strings.Contains(string(o), "codec_name=aac") {
+		t.Errorf("出力 %s", o)
+	}
+	// MPEG-2 は入れ替えできない（終了コード 1）。コーデックの誤りは指定の誤り（終了コード 2）
+	if r := runCLI(t, nil, "convert", src, "-o", filepath.Join(dir, "x.mp4"), "--remux"); r.code != 1 || !strings.Contains(r.stderr, "入れ替え") {
+		t.Errorf("入れ替え: 終了コード %d: %s", r.code, r.stderr)
+	}
+	if r := runCLI(t, nil, "convert", src, "-o", filepath.Join(dir, "y.mp4"), "--codec", "vp9"); r.code != 2 {
+		t.Errorf("コーデックの誤り: 終了コード %d", r.code)
+	}
+}

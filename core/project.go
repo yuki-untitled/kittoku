@@ -62,8 +62,12 @@ type ProjectSegment struct {
 
 // ProjectOutput は出力の設定。
 type ProjectOutput struct {
-	Format string `json:"format"` // same / ts / m2ts / mts
+	Format string `json:"format"` // same / ts / m2ts / mts / mp4-remux / mp4
 	Join   bool   `json:"join"`
+	// MP4 に変換するときの設定（かんたん設定）。仕様: docs/spec/convert.md
+	Codec   string `json:"codec,omitempty"`   // h264 / hevc / av1
+	Quality string `json:"quality,omitempty"` // high / standard / small
+	HD720   bool   `json:"hd720,omitempty"`
 }
 
 const (

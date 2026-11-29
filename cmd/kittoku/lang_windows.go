@@ -117,6 +117,7 @@ func (a *App) applyTexts() {
 	if !a.busy {
 		setText(a.lblStatus, i18n.T("status.idle"))
 	}
+	a.applyConvertTexts()
 	a.createMenu()
 	a.refreshList()
 	a.updateTitle()
