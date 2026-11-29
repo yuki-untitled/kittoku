@@ -17,6 +17,9 @@
   "menu.save_as": "名前を付けて保存…\tCtrl+Shift+S",
   "menu.view": "表示(&V)",
   "menu.thumbs": "サムネイル一覧(&T)",
+  "mac.yes": "はい",
+  "mac.no": "いいえ",
+  "mac.cancel": "キャンセル",
   "menu.exit": "終了",
 
   "btn.open": "ファイルを開く…",

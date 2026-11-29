@@ -1,4 +1,4 @@
-package main
+package editor
 
 import (
 	"bytes"
@@ -60,7 +60,7 @@ func TestPreviewAspectSynthetic(t *testing.T) {
 			if out, err := gen.CombinedOutput(); err != nil {
 				t.Skipf("合成映像を作れない（%s が使えない可能性）: %v %s", c.codec, err, out)
 			}
-			out, err := exec.Command(ff, previewArgs(src, 0.5, wd)...).Output()
+			out, err := exec.Command(ff, PreviewArgs(src, 0.5, wd)...).Output()
 			if err != nil {
 				t.Fatalf("ffmpeg が失敗: %v", err)
 			}
@@ -81,7 +81,7 @@ func TestPreviewAspectSamples(t *testing.T) {
 	})
 	const wd = 640
 	for _, s := range wide {
-		out, err := exec.Command(ff, previewArgs(s.Path, 1, wd)...).Output()
+		out, err := exec.Command(ff, PreviewArgs(s.Path, 1, wd)...).Output()
 		if err != nil {
 			t.Errorf("%s: ffmpeg が失敗: %v", s.Name, err)
 			continue
@@ -120,11 +120,11 @@ func TestPreviewFrameExact(t *testing.T) {
 			continue
 		}
 		seekT := float64(pts[n]-pts[0]) / 90000
-		got, err := exec.Command(ff, previewFrameArgs(src, seekT, pts[n], wd)...).Output()
+		got, err := exec.Command(ff, PreviewFrameArgs(src, seekT, pts[n], wd)...).Output()
 		if err != nil {
 			t.Fatalf("フレーム %d: %v", n, err)
 		}
-		sel := fmt.Sprintf("select='eq(pts\\,%d)',%s,%s", pts[n], deint, scaleFilter(wd)) // 進行の映像なので、解除は何もしない
+		sel := fmt.Sprintf("select='eq(pts\\,%d)',%s,%s", pts[n], Deint, scaleFilter(wd)) // 進行の映像なので、解除は何もしない
 		want, err := exec.Command(ff, "-v", "error", "-copyts", "-i", src, "-frames:v", "1", "-vf", sel, "-f", "image2pipe", "-vcodec", "ppm", "-").Output()
 		if err != nil {
 			t.Fatal(err)

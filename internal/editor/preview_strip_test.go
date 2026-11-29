@@ -1,4 +1,4 @@
-package main
+package editor
 
 import (
 	"fmt"
@@ -44,16 +44,16 @@ func TestThumbStrip(t *testing.T) {
 		{"末尾", 100, []int{70, 80, 90, 100, -1, -1, -1}},
 	}
 	for _, c := range cases {
-		if got := thumbStrip(c.cur, 100, prev, next); !slices.Equal(got, c.want) {
+		if got := ThumbStrip(c.cur, 100, prev, next); !slices.Equal(got, c.want) {
 			t.Errorf("%s（%d）: %v、期待 %v", c.name, c.cur, got, c.want)
 		}
 	}
 	// 受入基準 6: 右端をクリックすると、3 つ後のキーフレームが中心になる
-	s := thumbStrip(40, 100, prev, next)
-	if s2 := thumbStrip(s[len(s)-1], 100, prev, next); s2[stripSide] != 70 || s2[0] != 40 {
+	s := ThumbStrip(40, 100, prev, next)
+	if s2 := ThumbStrip(s[len(s)-1], 100, prev, next); s2[StripSide] != 70 || s2[0] != 40 {
 		t.Errorf("右端をクリックしたあと %v", s2)
 	}
-	if got := thumbStrip(0, 0, prev, next); !slices.Equal(got, []int{-1, -1, -1, -1, -1, -1, -1}) {
+	if got := ThumbStrip(0, 0, prev, next); !slices.Equal(got, []int{-1, -1, -1, -1, -1, -1, -1}) {
 		t.Errorf("空のファイル: %v", got)
 	}
 }
@@ -80,7 +80,7 @@ func combing(t *testing.T, d []byte) int {
 func noDeint(args []string) []string {
 	out := slices.Clone(args)
 	for i, a := range out {
-		out[i] = strings.Replace(a, deint+",", "", 1)
+		out[i] = strings.Replace(a, Deint+",", "", 1)
 	}
 	return out
 }
@@ -103,8 +103,8 @@ func TestPreviewDeinterlaceSynthetic(t *testing.T) {
 		name string
 		args []string
 	}{
-		{"キーフレーム", previewArgs(src, 1, wd)},
-		{"フレーム単位", previewFrameArgs(src, 1.5, int64(1.5*90000)+3003+fixturePTS0(t, src), wd)},
+		{"キーフレーム", PreviewArgs(src, 1, wd)},
+		{"フレーム単位", PreviewFrameArgs(src, 1.5, int64(1.5*90000)+3003+fixturePTS0(t, src), wd)},
 	} {
 		raw, err1 := exec.Command(ff, noDeint(tc.args)...).Output()
 		got, err2 := exec.Command(ff, tc.args...).Output()
@@ -132,7 +132,7 @@ func TestPreviewDeinterlaceSamples(t *testing.T) {
 	for _, s := range ss {
 		var cr, cg int
 		for _, at := range []float64{5, 20, 40, 60} {
-			args := previewArgs(s.Path, at, 1920) // 縦 1080 のまま（縮めると縞がぼける）
+			args := PreviewArgs(s.Path, at, 1920) // 縦 1080 のまま（縮めると縞がぼける）
 			raw, err1 := exec.Command(ff, noDeint(args)...).Output()
 			got, err2 := exec.Command(ff, args...).Output()
 			if err1 != nil || err2 != nil || len(raw) == 0 || len(got) == 0 {

@@ -20,7 +20,8 @@
 - 署名しないため、初回起動時に SmartScreen の警告が出る。README に「詳細情報 → 実行」で起動する手順を書く
 
 ### Mac 版
-- `kittoku-<バージョン>-macos.dmg`
+- `kittoku-<バージョン>-macos.dmg`。Apple Silicon と Intel の両方で動くユニバーサル版にする（Intel Mac の利用者も締め出さないため）
+- 対応 OS は macOS 14 Sonoma 以降
 - 中身: ffmpeg を中に入れた `kittoku.app`、`kittoku-cli`
 - 署名・公証しないため、初回起動時に Gatekeeper の警告が出る。README に、起動を許可する手順を書く
 
@@ -30,7 +31,9 @@
   - エンコード: MPEG-2、H.264、H.265（HEVC）、AV1、AAC（スマートカットと MP4 変換のため）
   - インターレース解除、24 コマに戻す処理（逆テレシネ）、縮小、無音検出、場面の切り替わり検出、画質の指標（VMAF）
   - ハードウェアエンコード: Windows は Media Foundation / Intel・NVIDIA・AMD の各方式、Mac は VideoToolbox
-- ffmpeg は kittoku とは別のプログラムとして同梱し、kittoku 本体は MIT ライセンスのままにする
+- Windows 版には、BtbN/FFmpeg-Builds の GPL 版（x64・arm64）を同梱する。上の機能をすべて含み、両方の CPU 向けがそろう定番のビルドのため。使う版は固定し、取得したファイルのチェックサムを確かめる
+- Mac 版の ffmpeg の入手先は、Mac 版のパッケージを作るときに決める（Apple Silicon と Intel の両方が要る）
+- x264・x265 を含むため、同梱する ffmpeg は GPL になる。ffmpeg は kittoku とは別のプログラムとして同梱し、kittoku 本体は MIT ライセンスのままにする
 - `THIRD_PARTY_LICENSES` に、同梱した ffmpeg のライセンス文、バージョン、ビルドの設定、ソースコードの入手先を記載する
 - ffmpeg のバイナリはリポジトリに入れない（パッケージを作るときに取得する）
 
@@ -53,8 +56,7 @@
 - 署名・公証は初版では行わない。あとから対応できる
 
 ### 確認事項（未確定）
-- Mac 版を Apple Silicon 専用にするか、Intel Mac も含めたユニバーサル版にするか
-- Mac 版が対応する macOS の最低バージョン
+- Mac 版に同梱する ffmpeg の入手先
 - パッケージのサイズの上限（ffmpeg の機能を絞るとサイズを減らせる）
 
 ## 変更理由
@@ -62,3 +64,4 @@
 - なし: MP4 変換の機能追加（24 コマに戻す処理・画質の指標）に合わせて、同梱する ffmpeg に含める機能を追加した
 - なし: MP4 変換で AV1 を選べるようにしたため、同梱する ffmpeg のエンコーダに AV1 を加えた
 - なし: 兄弟ツールの tottoku と名前をそろえるため、名称を TSKiri から kittoku（切っとく）に変えた
+- なし: Windows 版の ffmpeg の入手先（BtbN の GPL 版）、Mac 版の対応 CPU（ユニバーサル版）と対応 OS（macOS 14 以降）を決めた

@@ -1,4 +1,4 @@
-# 仕様の受入基準の自動テストと、Windows 版のビルド確認。
+# 仕様の受入基準の自動テストと、Windows 版・Mac 版のビルド確認。
 # 仕様: docs/spec/ts-input.md#受入基準
 # 仕様: docs/spec/cut-export.md#受入基準
 # 仕様: docs/spec/cli.md#受入基準
@@ -74,3 +74,19 @@ jobs:
         with:
           name: kittoku-cli-${{ matrix.os }}-${{ matrix.arch }}
           path: dist/
+
+  # Mac 版（SwiftUI + Go の core）のビルド確認。仕様: docs/spec/release.md#mac-版
+  build-mac:
+    runs-on: macos-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: build
+        run: mac/build.sh release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kittoku-macos
+          path: mac/build/kittoku.app

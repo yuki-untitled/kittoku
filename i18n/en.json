@@ -17,6 +17,9 @@
   "menu.save_as": "Save Project As…\tCtrl+Shift+S",
   "menu.view": "&View",
   "menu.thumbs": "&Thumbnail Strip",
+  "mac.yes": "Yes",
+  "mac.no": "No",
+  "mac.cancel": "Cancel",
   "menu.exit": "Exit",
 
   "btn.open": "Open File…",

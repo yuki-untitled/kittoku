@@ -1,0 +1,7 @@
+module CKittoku {
+    header "shim.h"
+    link "kittoku"
+    link framework "CoreFoundation"
+    link framework "Security"
+    export *
+}

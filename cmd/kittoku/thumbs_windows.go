@@ -9,6 +9,7 @@ import (
 	"unsafe"
 
 	"github.com/yuki-untitled/kittoku/i18n"
+	"github.com/yuki-untitled/kittoku/internal/editor"
 )
 
 // stripKey は、取得したサムネイルの鍵。位置の番号の意味はスマートカットのオン・オフで変わるため、両方で区別する。
@@ -22,7 +23,7 @@ const stripCacheMax = 300
 // stripPositions は、いま一覧に並べる位置（空の枠は -1）。
 func (a *App) stripPositions() []int {
 	if !a.need() {
-		return thumbStrip(0, 0, nil, nil)
+		return editor.ThumbStrip(0, 0, nil, nil)
 	}
 	end := a.posCount() - 1
 	prev := func(i int) int { return i - 1 } // キーフレームの境界の番号は、そのままキーフレームの順
@@ -39,7 +40,7 @@ func (a *App) stripPositions() []int {
 		}
 		next = func(i int) int { return a.fr.KeyAtOrAfter(i + 1) }
 	}
-	return thumbStrip(a.cur, end, prev, next)
+	return editor.ThumbStrip(a.cur, end, prev, next)
 }
 
 // frameArgs は、位置 i の静止画を取り出す ffmpeg の引数を作る関数。
@@ -47,7 +48,7 @@ func (a *App) frameArgs(i int) func(path string, wd int) []string {
 	if a.smart && a.fr != nil {
 		d := min(i, a.fr.Len()-1) // 末尾では最後のフレーム
 		pts, t := a.fr.Disp[d].PTS%(1<<33), a.fr.Time(d)
-		return func(path string, wd int) []string { return previewFrameArgs(path, t, pts, wd) }
+		return func(path string, wd int) []string { return editor.PreviewFrameArgs(path, t, pts, wd) }
 	}
 	t := a.bounds[i].T
 	if i == len(a.bounds)-1 {
@@ -56,7 +57,7 @@ func (a *App) frameArgs(i int) func(path string, wd int) []string {
 		t += 0.05
 	}
 	t = max(t, 0)
-	return func(path string, wd int) []string { return previewArgs(path, t, wd) }
+	return func(path string, wd int) []string { return editor.PreviewArgs(path, t, wd) }
 }
 
 // grab は、ffmpeg で静止画を 1 枚取り出す（失敗したら nil）。
@@ -119,7 +120,7 @@ func (a *App) startStrip() {
 func (a *App) stripCell(k int) RECT {
 	r := a.rcStrip
 	gap := a.S(6)
-	n := len(thumbStrip(0, 0, nil, nil))
+	n := len(editor.ThumbStrip(0, 0, nil, nil))
 	cw := (int(r.Right-r.Left) - gap*(n-1)) / n
 	x := int(r.Left) + k*(cw+gap)
 	return RECT{int32(x), r.Top, int32(x + cw), r.Bottom}
@@ -147,7 +148,7 @@ func (a *App) drawStrip(dc uintptr) {
 		if img := a.stripImgs[stripKey{a.smart, p}]; img != nil {
 			drawImage(dc, img, in)
 		}
-		if k == stripSide { // 現在位置は枠で強調する
+		if k == editor.StripSide { // 現在位置は枠で強調する
 			b := int32(pad)
 			col := rgb(224, 154, 0)
 			fillRect(dc, int(c.Left), int(c.Top), int(c.Right), int(c.Top+b), col)
