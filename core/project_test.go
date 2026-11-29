@@ -68,7 +68,7 @@ func TestProjectSaveLoad(t *testing.T) {
 	if p.Mode != ModeRemove || p.Output != (ProjectOutput{Format: "m2ts", Join: true}) {
 		t.Errorf("設定が戻らない: mode=%q output=%+v", p.Mode, p.Output)
 	}
-	if !strings.HasPrefix(p.App, "kittoku ") || p.Format != ProjectFormat {
+	if !strings.HasPrefix(p.App, "kittoku ") || p.Format != 1 { // スマートカットを使わなければ版 1
 		t.Errorf("バージョンが記録されていない: app=%q format=%d", p.App, p.Format)
 	}
 	if _, err := os.Stat(proj + ".part"); !os.IsNotExist(err) {
@@ -172,5 +172,75 @@ func TestParseTime(t *testing.T) {
 		if _, err := ParseTime(s); err == nil {
 			t.Errorf("ParseTime(%q) が誤りにならない", s)
 		}
+	}
+}
+
+func TestProjectSmartFrames(t *testing.T) {
+	// スマートカットのプロジェクトは版 2 で保存し、フレーム単位の位置が戻る
+	dir := t.TempDir()
+	src := filepath.Join(dir, "rec.ts")
+	writeFile(t, src, []byte("x"))
+	var pics []Picture
+	for i := 0; i < 30; i++ {
+		typ := byte('B')
+		if i%15 == 0 {
+			typ = 'I'
+		}
+		pics = append(pics, Picture{Coded: i, Pkt: int64(i * 10), PTS: int64(i) * 3003, DTS: int64(i) * 3003, Type: typ})
+	}
+	fr, err := newFrames(pics)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &Project{Smart: true, Segments: []ProjectSegment{NewFrameSegment(fr, 4, 22)}}
+	proj := filepath.Join(dir, "p"+ProjectExt)
+	if err := SaveProject(proj, src, p); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadProject(proj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Format != 2 || !got.Smart {
+		t.Errorf("版 %d、smart %v", got.Format, got.Smart)
+	}
+	if r := got.FrameRanges(fr); !reflect.DeepEqual(r, [][2]int{{4, 22}}) {
+		t.Errorf("区間 %v", r)
+	}
+	// フレームの番号が無ければ、時刻から戻す
+	got.Segments[0].StartFrame, got.Segments[0].EndFrame = nil, nil
+	if r := got.FrameRanges(fr); !reflect.DeepEqual(r, [][2]int{{4, 22}}) {
+		t.Errorf("時刻から戻した区間 %v", r)
+	}
+}
+
+func TestFramesRebuildEstimate(t *testing.T) {
+	// I B B P B B …（15 枚ごとに I）。表示の順番で並べた一覧
+	var pics []Picture
+	for i := 0; i < 60; i++ {
+		typ := byte('B')
+		switch {
+		case i%15 == 0:
+			typ = 'I'
+		case i%3 == 0:
+			typ = 'P'
+		}
+		pics = append(pics, Picture{Coded: i, Pkt: int64(i), PTS: int64(i) * 3003, DTS: int64(i) * 3003, Type: typ})
+	}
+	fr, _ := newFrames(pics)
+	cases := []struct{ s, e, want int }{
+		{15, 45, 0},  // 両端がキーフレーム
+		{20, 45, 10}, // 先頭: 20〜29（次の I は 30）
+		{15, 41, 1},  // 末尾: 最後のアンカー 39 の後ろの 40 の 1 枚
+		{20, 24, 4},  // 区間の中に I が無い
+		{20, fr.Len(), 10},
+	}
+	for _, c := range cases {
+		if got := fr.RebuildEstimate(c.s, c.e); got != c.want {
+			t.Errorf("RebuildEstimate(%d, %d) = %d、期待 %d", c.s, c.e, got, c.want)
+		}
+	}
+	if fr.KeyAtOrBefore(29) != 15 || fr.KeyAtOrAfter(16) != 30 || fr.KeyAtOrAfter(46) != fr.Len() {
+		t.Error("前後のキーフレームが違う")
 	}
 }

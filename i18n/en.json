@@ -115,5 +115,11 @@
   "gui.unsupported_os": "The kittoku window is not available on this OS. Use kittoku-cli on the command line (kittoku-cli --help)",
   "err.smart_codec": "Smart cut does not support {0} video yet",
   "err.no_ffmpeg_smart": "Smart cut needs ffmpeg, but it was not found",
-  "cli.info.smart": "Smart cut: re-encoded {0} frames"
+  "cli.info.smart": "Smart cut: re-encoded {0} frames",
+  "smart.toggle": "Smart cut",
+  "smart.loading": "Loading frames…",
+  "smart.on_key": "keyframe (no re-encoding)",
+  "smart.key_offset": "keyframe +{0} s ({1} frames)",
+  "smart.rebuild": "Re-encoded: about {0} s ({1}% of total)",
+  "pos.frame": "Frame {0} / {1}"
 }

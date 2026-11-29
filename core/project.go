@@ -18,8 +18,10 @@ import (
 var Version = "0.1.0-dev"
 
 // ProjectFormat は、この kittoku が書き出し・読み込みできるプロジェクトファイルの形式の版。
+// スマートカット（フレーム単位の位置）を使うプロジェクトは 2、使わなければ 1 で保存する
+// （古い kittoku が、フレーム単位の位置を黙ってキーフレームに丸めないように）。
 // 仕様: docs/spec/project-file.md#ファイル形式
-const ProjectFormat = 1
+const ProjectFormat = 2
 
 // ProjectExt はプロジェクトファイルの拡張子。
 const ProjectExt = ".ktk"
@@ -33,7 +35,8 @@ type Project struct {
 	Format   int              `json:"format"`
 	App      string           `json:"app"`
 	Source   ProjectSource    `json:"source"`
-	Mode     string           `json:"mode"` // "keep"（残す区間）または "remove"（消す区間）
+	Mode     string           `json:"mode"`            // "keep"（残す区間）または "remove"（消す区間）
+	Smart    bool             `json:"smart,omitempty"` // スマートカット（区間はフレーム単位）
 	Segments []ProjectSegment `json:"segments"`
 	Output   ProjectOutput    `json:"output"`
 }
@@ -52,6 +55,9 @@ type ProjectSegment struct {
 	End      string `json:"end"`
 	StartPkt int64  `json:"start_packet"`
 	EndPkt   int64  `json:"end_packet"`
+	// スマートカットのときの、表示の順番のフレームの番号（[StartFrame, EndFrame)）
+	StartFrame *int `json:"start_frame,omitempty"`
+	EndFrame   *int `json:"end_frame,omitempty"`
 }
 
 // ProjectOutput は出力の設定。
@@ -95,6 +101,35 @@ func Fingerprint(path string) (int64, string, error) {
 	return size, "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// NewFrameSegment は、スマートカットの区間（表示の順番のフレーム [s, e)）を作る。
+func NewFrameSegment(fr *Frames, s, e int) ProjectSegment {
+	seg := ProjectSegment{Start: FmtTime(fr.Time(s)), End: FmtTime(fr.Time(e)), StartFrame: &s, EndFrame: &e}
+	seg.StartPkt, seg.EndPkt = -1, -1
+	return seg
+}
+
+// FrameRanges は、スマートカットの区間を、フレームの番号の組に戻す。フレームの番号が無い・範囲外なら、時刻に最も近いフレームを使う。
+func (p *Project) FrameRanges(fr *Frames) [][2]int {
+	var out [][2]int
+	for _, s := range p.Segments {
+		var a, b int
+		if s.StartFrame != nil && s.EndFrame != nil && *s.StartFrame >= 0 && *s.EndFrame <= fr.Len() {
+			a, b = *s.StartFrame, *s.EndFrame
+		} else {
+			t0, e0 := ParseTime(s.Start)
+			t1, e1 := ParseTime(s.End)
+			if e0 != nil || e1 != nil {
+				continue
+			}
+			a, b = fr.Nearest(t0), fr.Nearest(t1)
+		}
+		if b > a {
+			out = append(out, [2]int{a, b})
+		}
+	}
+	return out
+}
+
 // NewSegment は、境界 b[i]〜b[j] の区間を作る。
 func NewSegment(b []KF, i, j int) ProjectSegment {
 	return ProjectSegment{Start: FmtTime(b[i].T), End: FmtTime(b[j].T), StartPkt: b[i].Pkt, EndPkt: b[j].Pkt}
@@ -116,7 +151,10 @@ func SaveProject(projPath, srcPath string, p *Project) error {
 	if err != nil {
 		return err
 	}
-	p.Format, p.App = ProjectFormat, "kittoku "+Version
+	p.Format, p.App = 1, "kittoku "+Version
+	if p.Smart {
+		p.Format = 2
+	}
 	p.Source = ProjectSource{AbsPath: absSrc, Size: size, Fingerprint: fp}
 	if rel, err := filepath.Rel(filepath.Dir(absProj), absSrc); err == nil {
 		p.Source.Path = filepath.ToSlash(rel)

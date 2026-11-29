@@ -364,7 +364,8 @@ func (c *cli) cut() error {
 		return err
 	}
 	b := info.Boundaries()
-	if o.set["--smart"] {
+	// スマートカットで保存したプロジェクトは、--smart が無くてもフレーム単位で切る。仕様: docs/spec/project-file.md#保存する内容
+	if o.set["--smart"] || proj != nil && proj.Smart {
 		return c.smartCut(info, src, proj, times, psize, join)
 	}
 	var ranges [][2]int64
@@ -488,6 +489,11 @@ func (c *cli) smartCut(info *core.TSInfo, src string, proj *core.Project, times 
 	}
 	var segs [][2]int
 	switch {
+	case proj != nil && proj.Smart:
+		segs = proj.FrameRanges(fr)
+		if proj.Mode == core.ModeRemove {
+			segs = core.Complement(segs, 0, fr.Len())
+		}
 	case proj != nil:
 		b := info.Boundaries()
 		var ts [][2]float64

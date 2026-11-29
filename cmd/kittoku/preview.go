@@ -12,3 +12,12 @@ func previewArgs(path string, t float64, wd int) []string {
 	return []string{"-v", "error", "-ss", fmt.Sprintf("%.3f", t), "-i", path, "-an", "-sn",
 		"-frames:v", "1", "-vf", vf, "-f", "image2pipe", "-vcodec", "ppm", "-"}
 }
+
+// previewFrameArgs は、PTS（90kHz の生の値）が pts のフレームを、ちょうどその 1 枚だけ取り出す ffmpeg の引数を返す。
+// 少し前（seekT − 2 秒）から読み、PTS で選ぶ。キーフレーム以外のフレームも表示するため。
+// 仕様: docs/spec/preview.md#フレーム単位のプレビュー
+func previewFrameArgs(path string, seekT float64, pts int64, wd int) []string {
+	vf := fmt.Sprintf("select='gte(pts\\,%d)',scale=%d:'trunc(%d*ih/(iw*sar)/2)*2',setsar=1", pts, wd, wd)
+	return []string{"-v", "error", "-ss", fmt.Sprintf("%.3f", max(0, seekT-2)), "-copyts", "-i", path, "-an", "-sn",
+		"-frames:v", "1", "-vf", vf, "-f", "image2pipe", "-vcodec", "ppm", "-"}
+}

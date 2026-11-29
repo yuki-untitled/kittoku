@@ -115,5 +115,11 @@
   "gui.unsupported_os": "この OS では kittoku の画面は使えません。コマンドラインでは kittoku-cli を使ってください（kittoku-cli --help）",
   "err.smart_codec": "スマートカットは、{0} の映像にはまだ対応していません",
   "err.no_ffmpeg_smart": "スマートカットには ffmpeg が必要ですが、見つかりません",
-  "cli.info.smart": "スマートカット: 作り直した絵 {0} 枚"
+  "cli.info.smart": "スマートカット: 作り直した絵 {0} 枚",
+  "smart.toggle": "スマートカット",
+  "smart.loading": "フレームを読み込み中…",
+  "smart.on_key": "キーフレーム（作り直しなし）",
+  "smart.key_offset": "キーフレーム +{0} 秒（{1} フレーム）",
+  "smart.rebuild": "作り直す部分: 約 {0} 秒（全体の {1}%）",
+  "pos.frame": "フレーム {0} / {1}"
 }

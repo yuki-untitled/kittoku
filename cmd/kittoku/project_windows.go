@@ -150,8 +150,14 @@ func (a *App) saveProject(as bool) bool {
 	if a.removeMode {
 		p.Mode = core.ModeRemove
 	}
+	// スマートカットのときは、フレーム単位の位置を保存する。仕様: docs/spec/project-file.md#保存する内容
+	p.Smart = a.smart && a.fr != nil
 	for _, s := range a.segs {
-		p.Segments = append(p.Segments, core.NewSegment(a.bounds, s[0], s[1]))
+		if p.Smart {
+			p.Segments = append(p.Segments, core.NewFrameSegment(a.fr, s[0], s[1]))
+		} else {
+			p.Segments = append(p.Segments, core.NewSegment(a.bounds, s[0], s[1]))
+		}
 	}
 	if err := core.SaveProject(path, a.info.Path, p); err != nil {
 		msgBox(a.hwnd, i18n.T("msg.save_failed", err), mbIconError)
@@ -201,8 +207,20 @@ func (a *App) openProject(proj string) {
 		return
 	}
 	a.openSource(src, func() {
-		a.segs = p.BoundaryRanges(a.bounds)
 		a.removeMode = p.Mode == core.ModeRemove
+		if p.Smart && a.smartReason() == "" {
+			// フレーム単位の位置を戻すため、フレームの一覧を読んでからスマートカットをオンにする
+			a.withFrames(func() {
+				a.smart = true
+				a.segs = p.FrameRanges(a.fr)
+				a.cur, a.inB, a.outB = 0, 0, a.fr.Len()
+				a.updateSmartButton()
+				a.refreshList()
+				a.goTo(0)
+			})
+		} else {
+			a.segs = p.BoundaryRanges(a.bounds)
+		}
 		a.syncModeRadios()
 		j := uintptr(0)
 		if p.Output.Join {

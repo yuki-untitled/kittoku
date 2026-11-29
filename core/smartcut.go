@@ -1125,3 +1125,54 @@ func pcrOnly(p []byte) []byte {
 	}
 	return q
 }
+
+// KeyAtOrBefore は、表示の番号 d 以前で最も近いキーフレームの番号（無ければ 0）。
+func (f *Frames) KeyAtOrBefore(d int) int {
+	for k := min(d, len(f.Disp)-1); k >= 0; k-- {
+		if f.Disp[k].Type == 'I' {
+			return k
+		}
+	}
+	return 0
+}
+
+// KeyAtOrAfter は、表示の番号 d 以降で最も近いキーフレームの番号（無ければ末尾 Len()）。
+func (f *Frames) KeyAtOrAfter(d int) int {
+	for k := max(d, 0); k < len(f.Disp); k++ {
+		if f.Disp[k].Type == 'I' {
+			return k
+		}
+	}
+	return len(f.Disp)
+}
+
+// RebuildEstimate は、区間 [s, e) をスマートカットしたときに作り直すフレームのおおよその数。
+// 仕様: docs/spec/smart-cut.md#ずれと作り直す範囲の表示
+func (f *Frames) RebuildEstimate(s, e int) int {
+	s = max(s, f.first)
+	if s >= e || (f.IsKey(s) && f.IsKey(e)) {
+		return 0
+	}
+	k := f.KeyAtOrAfter(s)
+	if !f.IsKey(s) && (k >= e || k-s < 3) {
+		if k2 := f.KeyAtOrAfter(k + 1); k2 < e || k >= e {
+			k = k2
+		}
+	}
+	if k >= e {
+		return e - s // 区間の中にキーフレームが無ければ、全体を作り直す
+	}
+	n := 0
+	if !f.IsKey(s) {
+		n += k - s
+	}
+	if e < len(f.Disp) && !f.IsKey(e) {
+		for d := e - 1; d >= k; d-- {
+			if t := f.Disp[d].Type; t == 'I' || t == 'P' {
+				n += e - 1 - d
+				break
+			}
+		}
+	}
+	return n
+}

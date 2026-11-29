@@ -263,6 +263,7 @@ const (
 	idMenuExit
 	idMenuLangJa
 	idMenuLangEn
+	idSmart
 )
 
 // 出力形式。psize: 0=元と同じ / 188=TS / 192=M2TS系(BDAV, AVCHD)
@@ -352,6 +353,9 @@ type App struct {
 	segs   [][2]int
 	// removeMode: true なら segs は「消す区間」。仕様: docs/spec/remove-mode.md#モード
 	removeMode bool
+	// smart: スマートカット。オンのとき位置（cur・inB・outB・segs）はフレームの番号。仕様: docs/spec/smart-cut.md
+	smart bool
+	fr    *core.Frames
 	// projPath: 開いている / 保存したプロジェクト。dirty: 未保存の変更がある。仕様: docs/spec/project-file.md
 	projPath string
 	dirty    bool
@@ -426,6 +430,7 @@ func (a *App) createControls() {
 	a.btn[idRadioJoin] = a.mk("BUTTON", "", bsAutoRadio, idRadioJoin)
 	sendMsg(a.btn[idRadioSep], bmSetCheck, 1, 0)
 	// 仕様: docs/spec/remove-mode.md#モード
+	a.btn[idSmart] = a.mk("BUTTON", "", bsAutoCheckbox|wsGroup|wsTabStop, idSmart)
 	a.btn[idModeKeep] = a.mk("BUTTON", "", bsAutoRadio|wsGroup|wsTabStop, idModeKeep)
 	a.btn[idModeRemove] = a.mk("BUTTON", "", bsAutoRadio, idModeRemove)
 	sendMsg(a.btn[idModeKeep], bmSetCheck, 1, 0)
@@ -486,7 +491,8 @@ func (a *App) layout(w, h int) {
 	y -= S(68)
 	a.rcTL = RECT{int32(m), int32(y), int32(w - m), int32(y + S(64))}
 	y -= S(34)
-	a.rcPos = RECT{int32(m), int32(y), int32(w - m), int32(y + S(32))}
+	a.rcPos = RECT{int32(m), int32(y), int32(w - m - S(150)), int32(y + S(32))}
+	mv(a.btn[idSmart], w-m-S(140), y+S(5), S(140), S(24))
 	top := S(68)
 	a.rcPreview = RECT{int32(m), int32(top), int32(w - m), int32(y - S(4))}
 	if a.rcPreview.Bottom < a.rcPreview.Top+int32(S(60)) {
@@ -574,11 +580,14 @@ func (a *App) draw(dc uintptr, w, h int) {
 	// 位置表示
 	call(pSelectObject, dc, a.fontBig)
 	call(pSetTextColor, dc, rgb(0, 0, 0))
-	last := a.cur == len(a.bounds)-1
-	txt := core.FmtTime(a.bounds[a.cur].T)
-	if last {
+	last := a.cur == a.posCount()-1
+	txt := core.FmtTime(a.posT(a.cur))
+	switch {
+	case last:
 		txt += "   " + i18n.T("pos.end")
-	} else {
+	case a.smart && a.fr != nil:
+		txt += "   " + i18n.T("pos.frame", a.cur+1, a.fr.Len()) + "   " + a.keyOffsetText(a.cur)
+	default:
 		txt += "   " + i18n.T("pos.keyframe", a.cur+1, len(a.info.Keyframes))
 	}
 	drawText(dc, txt, a.rcPos, dtCenter|dtVCenter|dtSingleLine)
@@ -592,9 +601,9 @@ func (a *App) draw(dc uintptr, w, h int) {
 		segColor = rgb(255, 150, 150) // 消す区間は赤系。仕様: docs/spec/remove-mode.md#モード
 	}
 	for _, sg := range a.segs {
-		fillRect(dc, a.tlX(a.bounds[sg[0]].T), y0, a.tlX(a.bounds[sg[1]].T)+1, y1, segColor)
+		fillRect(dc, a.tlX(a.posT(sg[0])), y0, a.tlX(a.posT(sg[1]))+1, y1, segColor)
 	}
-	ia, ib := a.tlX(a.bounds[a.inB].T), a.tlX(a.bounds[a.outB].T)
+	ia, ib := a.tlX(a.posT(a.inB)), a.tlX(a.posT(a.outB))
 	fillRect(dc, ia, y0, ib+1, y1, rgb(255, 210, 122))
 	fillRect(dc, ia, y0, ia+S(2), y1, rgb(224, 154, 0))
 	fillRect(dc, ib-S(1), y0, ib+S(1), y1, rgb(224, 154, 0))
@@ -610,25 +619,33 @@ func (a *App) draw(dc uintptr, w, h int) {
 		call(pFillRect, dc, uintptr(unsafe.Pointer(&rc)), tick)
 	}
 	call(pDeleteObject, tick)
-	px := a.tlX(a.bounds[a.cur].T)
+	px := a.tlX(a.posT(a.cur))
 	fillRect(dc, px-S(1), int(a.rcTL.Top)+S(2), px+S(1)+1, int(a.rcTL.Bottom)-S(2), rgb(208, 0, 0))
 	fillRect(dc, px-S(5), int(a.rcTL.Top)+S(2), px+S(6), int(a.rcTL.Top)+S(8), rgb(208, 0, 0))
 
 	// 選択範囲テキスト
 	call(pSelectObject, dc, a.font)
 	call(pSetTextColor, dc, rgb(0, 0, 0))
-	A0, B0 := a.bounds[a.inB], a.bounds[a.outB]
-	sel := i18n.T("sel.range", core.FmtTime(A0.T), core.FmtTime(B0.T), core.FmtTime(B0.T-A0.T),
-		core.FmtSize((B0.Pkt-A0.Pkt)*int64(a.info.PSize)))
+	ta, tb := a.posT(a.inB), a.posT(a.outB)
+	sa, sb := core.FmtTime(ta), core.FmtTime(tb)
+	if a.smart && a.fr != nil {
+		// 開始・終了の横に、直前のキーフレームとのずれを出す。仕様: docs/spec/smart-cut.md#ずれと作り直す範囲の表示
+		sa += "（" + a.keyOffsetText(a.inB) + "）"
+		sb += "（" + a.keyOffsetText(a.outB) + "）"
+	}
+	sel := i18n.T("sel.range", sa, sb, core.FmtTime(tb-ta), core.FmtSize((a.posPkt(a.outB)-a.posPkt(a.inB))*int64(a.info.PSize)))
 	if a.removeMode {
 		// 仕様: docs/spec/remove-mode.md#表示
 		var dur float64
 		var pk int64
 		for _, r := range a.exportRanges() {
-			dur += a.bounds[r[1]].T - a.bounds[r[0]].T
-			pk += a.bounds[r[1]].Pkt - a.bounds[r[0]].Pkt
+			dur += a.posT(r[1]) - a.posT(r[0])
+			pk += a.posPkt(r[1]) - a.posPkt(r[0])
 		}
 		sel += "    " + i18n.T("sel.remaining", core.FmtTime(dur), core.FmtSize(pk*int64(a.info.PSize)))
+	}
+	if a.smart && a.fr != nil {
+		sel += "    " + a.rebuildText()
 	}
 	drawText(dc, sel, a.rcSel, dtVCenter|dtSingleLine|dtEndEllipsis|dtNoPrefix)
 }
@@ -645,8 +662,8 @@ func (a *App) goTo(i int) {
 	if i < 0 {
 		i = 0
 	}
-	if i > len(a.bounds)-1 {
-		i = len(a.bounds) - 1
+	if i > a.posCount()-1 {
+		i = a.posCount() - 1
 	}
 	a.cur = i
 	a.invalidate()
@@ -661,7 +678,7 @@ func (a *App) setIn() {
 	}
 	a.inB = a.cur
 	if a.outB <= a.inB {
-		a.outB = len(a.bounds) - 1
+		a.outB = a.posCount() - 1
 	}
 	a.invalidate()
 }
@@ -683,18 +700,7 @@ func (a *App) tlMouse(x int) {
 	}
 	x0, x1, _, _ := a.tlGeom()
 	t := float64(x-x0) / float64(x1-x0) * a.info.Duration
-	best, bd := 0, 1e18
-	// 二分探索でもよいが境界数は高々数万なので線形で十分
-	for i, b := range a.bounds {
-		d := b.T - t
-		if d < 0 {
-			d = -d
-		}
-		if d < bd {
-			best, bd = i, d
-		}
-	}
-	a.goTo(best)
+	a.goTo(a.nearestPos(t))
 }
 
 func (a *App) refreshList() {
@@ -703,9 +709,9 @@ func (a *App) refreshList() {
 		return
 	}
 	for n, sg := range a.segs {
-		A0, B0 := a.bounds[sg[0]], a.bounds[sg[1]]
-		s := i18n.T("list.item", n+1, core.FmtTime(A0.T), core.FmtTime(B0.T), core.FmtTime(B0.T-A0.T),
-			core.FmtSize((B0.Pkt-A0.Pkt)*int64(a.info.PSize)))
+		ta, tb := a.posT(sg[0]), a.posT(sg[1])
+		s := i18n.T("list.item", n+1, core.FmtTime(ta), core.FmtTime(tb), core.FmtTime(tb-ta),
+			core.FmtSize((a.posPkt(sg[1])-a.posPkt(sg[0]))*int64(a.info.PSize)))
 		call(pSendMessageW, a.list, lbAddString, 0, uintptr(unsafe.Pointer(w16(s))))
 	}
 	a.invalidate()
@@ -745,6 +751,9 @@ func (a *App) setBusy(b bool) {
 	en(idExport, !b)
 	en(idOpen, !b)
 	en(idCancel, b)
+	if a.btn[idSmart] != 0 {
+		a.updateSmartButton()
+	}
 }
 
 func (a *App) setProgress(p float64) {
@@ -781,6 +790,7 @@ func (a *App) openSource(path string, after func()) {
 		return
 	}
 	a.projPath, a.dirty = "", false
+	a.smart, a.fr = false, nil
 	a.setBusy(true)
 	a.cancel.Store(false)
 	a.info, a.bounds, a.segs, a.thumb = nil, nil, nil, nil
@@ -812,6 +822,10 @@ func (a *App) openSource(path string, after func()) {
 			setText(a.lblFile, filepath.Base(path))
 			setText(a.lblInfo, a.infoText())
 			a.updateTitle()
+			a.updateSmartButton()
+			if r := a.smartReason(); r != "" {
+				setText(a.lblStatus, r) // スマートカットを使えない理由。仕様: docs/spec/smart-cut.md#対応する映像
+			}
 			if after != nil {
 				after()
 			}
@@ -890,14 +904,20 @@ func (a *App) startThumb() {
 	}
 	a.thumbSeq++
 	seq := a.thumbSeq
-	t := a.bounds[a.cur].T
-	if a.cur == len(a.bounds)-1 {
-		t -= 0.2
+	var args func(path string, wd int) []string
+	if a.smart && a.fr != nil {
+		d := min(a.cur, a.fr.Len()-1) // 末尾では最後のフレーム
+		pts, t := a.fr.Disp[d].PTS%(1<<33), a.fr.Time(d)
+		args = func(path string, wd int) []string { return previewFrameArgs(path, t, pts, wd) }
 	} else {
-		t += 0.05
-	}
-	if t < 0 {
-		t = 0
+		t := a.bounds[a.cur].T
+		if a.cur == len(a.bounds)-1 {
+			t -= 0.2
+		} else {
+			t += 0.05
+		}
+		t = max(t, 0)
+		args = func(path string, wd int) []string { return previewArgs(path, t, wd) }
 	}
 	ph := int(a.rcPreview.Bottom - a.rcPreview.Top)
 	wd := ph * 16 / 9
@@ -912,7 +932,7 @@ func (a *App) startThumb() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		// 仕様: docs/spec/bugs/000_preview-aspect-ratio.md
-		out, err := hiddenCmd(ctx, ff, previewArgs(path, t, wd)...).Output()
+		out, err := hiddenCmd(ctx, ff, args(path, wd)...).Output()
 		if err != nil {
 			return
 		}
@@ -933,7 +953,7 @@ func (a *App) openPlayer() {
 	if !a.need() {
 		return
 	}
-	t := fmt.Sprintf("%.3f", a.bounds[a.cur].T)
+	t := fmt.Sprintf("%.3f", a.posT(a.cur))
 	p := a.info.Path
 	pf := os.Getenv("ProgramFiles")
 	if pl := findExe([]string{"ffplay"}, nil); pl != "" {
@@ -1007,11 +1027,8 @@ func (a *App) onExport() {
 	if !a.need() || a.busy {
 		return
 	}
-	var ranges [][2]int64
-	for _, r := range a.exportRanges() {
-		ranges = append(ranges, [2]int64{a.bounds[r[0]].Pkt, a.bounds[r[1]].Pkt})
-	}
-	if len(ranges) == 0 {
+	idx := a.exportRanges() // 位置の番号の組（スマートカットならフレーム、そうでなければキーフレームの境界）
+	if len(idx) == 0 {
 		if a.removeMode {
 			msgBox(a.hwnd, i18n.T("msg.nothing_to_export"), mbIconWarn)
 		} else {
@@ -1020,11 +1037,7 @@ func (a *App) onExport() {
 		return
 	}
 	src := a.info.Path
-	fi := int(int32(sendMsg(a.cmbFmt, cbGetCurSel, 0, 0)))
-	if fi < 0 || fi >= len(outFormats) {
-		fi = 0
-	}
-	of := outFormats[fi]
+	of := outFormats[a.outFormatIndex()]
 	ext := of.ext
 	if ext == "" {
 		ext = filepath.Ext(src)
@@ -1037,7 +1050,7 @@ func (a *App) onExport() {
 
 	type job struct {
 		out  string
-		segs [][2]int64
+		segs [][2]int
 	}
 	var jobs []job
 	initial := filepath.Join(filepath.Dir(src), base+"_cut"+ext)
@@ -1045,18 +1058,18 @@ func (a *App) onExport() {
 	if out == "" {
 		return
 	}
-	if len(ranges) == 1 || join {
-		jobs = append(jobs, job{out, ranges})
+	if len(idx) == 1 || join {
+		jobs = append(jobs, job{out, idx})
 	} else {
 		oe := filepath.Ext(out)
 		stem := strings.TrimSuffix(out, oe)
 		var exist []string
-		for i, r := range ranges {
+		for i, r := range idx {
 			o := fmt.Sprintf("%s_%03d%s", stem, i+1, oe)
 			if _, err := os.Stat(o); err == nil {
 				exist = append(exist, filepath.Base(o))
 			}
-			jobs = append(jobs, job{o, [][2]int64{r}})
+			jobs = append(jobs, job{o, [][2]int{r}})
 		}
 		if len(exist) > 0 && msgBox(a.hwnd, i18n.T("msg.overwrite", strings.Join(exist, "\n")), mbYesNo|mbIconWarn) != idYes {
 			return
@@ -1070,7 +1083,30 @@ func (a *App) onExport() {
 	}
 	a.setBusy(true)
 	a.cancel.Store(false)
+	finish := func(outs []string, err error) {
+		a.setBusy(false)
+		a.setProgress(0)
+		if err != nil {
+			setText(a.lblStatus, i18n.T("status.failed"))
+			if err != core.ErrCancel {
+				msgBox(a.hwnd, i18n.T("msg.export_failed", err), mbIconError)
+			}
+			return
+		}
+		setText(a.lblStatus, i18n.T("status.done", strings.Join(outs, ", ")))
+		msgBox(a.hwnd, i18n.T("msg.export_done", strings.Join(outs, "\n")), mbIconInfo)
+	}
+	// スマートカット: フレーム単位で書き出す。仕様: docs/spec/smart-cut.md#書き出しの結果
+	if a.smart && a.fr != nil {
+		var sj []smartJob
+		for _, j := range jobs {
+			sj = append(sj, smartJob{j.out, j.segs})
+		}
+		a.smartExport(sj, of.psize, finish)
+		return
+	}
 	info := a.info
+	bounds := a.bounds
 	go func() {
 		var outs []string
 		var err error
@@ -1079,8 +1115,12 @@ func (a *App) onExport() {
 			a.post(func() {
 				setText(a.lblStatus, i18n.T("status.exporting", nn+1, len(jobs), filepath.Base(j.out)))
 			})
+			var ranges [][2]int64
+			for _, r := range j.segs {
+				ranges = append(ranges, [2]int64{bounds[r[0]].Pkt, bounds[r[1]].Pkt})
+			}
 			last := -1
-			_, err = core.Export(info, j.segs, j.out, of.psize, func(p float64) {
+			_, err = core.Export(info, ranges, j.out, of.psize, func(p float64) {
 				if v := int(p * 200); v != last {
 					last = v
 					a.post(func() { a.setProgress((float64(nn) + p) / float64(len(jobs))) })
@@ -1091,19 +1131,7 @@ func (a *App) onExport() {
 			}
 			outs = append(outs, j.out)
 		}
-		a.post(func() {
-			a.setBusy(false)
-			a.setProgress(0)
-			if err != nil {
-				setText(a.lblStatus, i18n.T("status.failed"))
-				if err != core.ErrCancel {
-					msgBox(a.hwnd, i18n.T("msg.export_failed", err), mbIconError)
-				}
-				return
-			}
-			setText(a.lblStatus, i18n.T("status.done", strings.Join(outs, ", ")))
-			msgBox(a.hwnd, i18n.T("msg.export_done", strings.Join(outs, "\n")), mbIconInfo)
-		})
+		a.post(func() { finish(outs, err) })
 	}()
 }
 
@@ -1118,7 +1146,7 @@ func (a *App) exportRanges() [][2]int {
 		list = [][2]int{{a.inB, a.outB}}
 	}
 	if a.removeMode {
-		return core.Complement(list, 0, len(a.bounds)-1)
+		return core.Complement(list, 0, a.posCount()-1)
 	}
 	return list
 }
@@ -1143,7 +1171,7 @@ func (a *App) setMode(remove bool) {
 	if len(a.segs) > 0 && a.need() {
 		switch msgBox(a.hwnd, i18n.T("msg.mode_switch"), mbYesNoCancel|mbIconWarn) {
 		case idYes:
-			a.segs = core.Complement(a.segs, 0, len(a.bounds)-1)
+			a.segs = core.Complement(a.segs, 0, a.posCount()-1)
 		case idNo:
 			a.segs = nil
 		default:
@@ -1180,7 +1208,7 @@ func (a *App) onCommand(id int) {
 	case idFirst:
 		a.goTo(0)
 	case idLast:
-		a.goTo(len(a.bounds) - 1)
+		a.goTo(a.posCount() - 1)
 	case idBack10:
 		a.step(-10)
 	case idFwd10:
@@ -1227,6 +1255,8 @@ func (a *App) onCommand(id int) {
 		a.setLanguage("ja")
 	case idMenuLangEn:
 		a.setLanguage("en")
+	case idSmart:
+		a.setSmart(sendMsg(a.btn[idSmart], bmGetCheck, 0, 0) == 1)
 	}
 }
 
@@ -1240,6 +1270,10 @@ func (a *App) onKey(vk uintptr) {
 			a.onOpen()
 		case 'S':
 			a.saveProject(keyDown(vkShift))
+		case 0x25: // Ctrl+←: 前のキーフレーム（スマートカットのとき）。仕様: docs/spec/smart-cut.md#有効化と位置の指定
+			a.jumpKey(-1)
+		case 0x27:
+			a.jumpKey(1)
 		}
 		return
 	}
@@ -1255,7 +1289,7 @@ func (a *App) onKey(vk uintptr) {
 	case 0x24:
 		a.goTo(0)
 	case 0x23:
-		a.goTo(len(a.bounds) - 1)
+		a.goTo(a.posCount() - 1)
 	case 'I':
 		a.setIn()
 	case 'O':
@@ -1298,7 +1332,7 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 		if id == idFormat && wp>>16 == 1 { // CBN_SELCHANGE
 			a.markDirty()
 		}
-		if id >= idOpen && id <= idCancel || id >= idModeKeep && id <= idMenuLangEn {
+		if id >= idOpen && id <= idCancel || id >= idModeKeep && id <= idSmart {
 			a.onCommand(id)
 			call(pSetFocus, hwnd) // ボタンにフォーカスを残さずキー操作を有効に保つ
 		}

@@ -34,7 +34,7 @@ var buttonKeys = map[int]string{
 	idFwd10: "btn.fwd10", idLast: "btn.last", idSetIn: "btn.set_in", idSetOut: "btn.set_out", idAddSeg: "btn.add_seg",
 	idPlayer: "btn.player", idDelSeg: "btn.del_seg", idClrSeg: "btn.clear_segs", idExport: "btn.export",
 	idCancel: "btn.cancel", idRadioSep: "radio.separate", idRadioJoin: "radio.join", idModeKeep: "radio.keep",
-	idModeRemove: "radio.remove",
+	idModeRemove: "radio.remove", idSmart: "smart.toggle",
 }
 
 type settings struct {

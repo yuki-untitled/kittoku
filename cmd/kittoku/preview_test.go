@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -87,6 +88,49 @@ func TestPreviewAspectSamples(t *testing.T) {
 		}
 		if w, h := ppmSize(t, out); w != wd || h != wantHeight(wd, 16, 9) {
 			t.Errorf("%s: 静止画が %dx%d、期待は 16:9", s.Name, w, h)
+		}
+	}
+}
+
+// キーフレームではないフレームを、ちょうどその 1 枚だけ取り出せる（シークの前後でずれない）。
+// 仕様: docs/spec/preview.md#フレーム単位のプレビュー
+func TestPreviewFrameExact(t *testing.T) {
+	ff := needFFmpeg(t)
+	dir := t.TempDir()
+	src := filepath.Join(dir, "in.ts")
+	if out, err := exec.Command(ff, "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30000/1001:duration=6",
+		"-c:v", "mpeg2video", "-g", "15", "-bf", "2", "-f", "mpegts", src).CombinedOutput(); err != nil {
+		t.Skipf("合成映像を作れない: %v %s", err, out)
+	}
+	o, err := exec.Command("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "frame=pts,pict_type", "-of", "csv=p=0", src).Output()
+	if err != nil {
+		t.Skip("ffprobe が無い")
+	}
+	var pts []int64
+	var types []string
+	for _, l := range strings.Split(strings.TrimSpace(string(o)), "\n") {
+		f := strings.Split(l, ",")
+		v, _ := strconv.ParseInt(f[0], 10, 64)
+		pts = append(pts, v)
+		types = append(types, f[len(f)-1])
+	}
+	const wd = 320
+	for _, n := range []int{50, 61, 62, 100} { // B・P のフレーム（キーフレームの前後を含む）
+		if types[n] == "I" {
+			continue
+		}
+		seekT := float64(pts[n]-pts[0]) / 90000
+		got, err := exec.Command(ff, previewFrameArgs(src, seekT, pts[n], wd)...).Output()
+		if err != nil {
+			t.Fatalf("フレーム %d: %v", n, err)
+		}
+		sel := fmt.Sprintf("select='eq(pts\\,%d)',scale=%d:'trunc(%d*ih/(iw*sar)/2)*2',setsar=1", pts[n], wd, wd)
+		want, err := exec.Command(ff, "-v", "error", "-copyts", "-i", src, "-frames:v", "1", "-vf", sel, "-f", "image2pipe", "-vcodec", "ppm", "-").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Errorf("フレーム %d（%s）が、先頭からデコードしたものと違う", n, types[n])
 		}
 	}
 }

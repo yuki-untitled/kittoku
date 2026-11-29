@@ -26,6 +26,8 @@ kittoku で切っとく、tottoku でとっとく。tottoku のカット編集�
 4. 「出力形式」を選ぶ（元と同じ / TS .ts / M2TS .m2ts / MTS・AVCHD .mts）
 5. 「書き出し」（区間ごとに別ファイル / 1ファイルに結合）
 
+**スマートカット**（地デジの MPEG-2）: 現在位置の右の「スマートカット」をオンにすると、← / → で 1 フレームずつ動かし、フレーム単位で切れます（Ctrl + ← / → でキーフレームへ）。切る位置の前後のわずかな部分だけを作り直し、残りは無劣化のままです。ffmpeg が必要です。
+
 CM のように「いらない部分」を選ぶほうが楽なときは、区間リストの上で「消す区間」に切り替えます。追加した区間を除いた残りが、1つのファイルにつながって書き出されます。
 
 | キー | 動作 |
@@ -72,6 +74,7 @@ go build -o kittoku-cli ./cmd/kittoku-cli
 kittoku-cli info 録画.ts
 kittoku-cli cut 録画.ts -o 本編.ts --remove --range 0:12:30-0:14:00 --range 0:27:00-0:28:30
 kittoku-cli cut --project 録画.ktk -o 本編.ts
+kittoku-cli cut 録画.ts -o 本編.ts --smart --remove --range 0:12:30.400-0:14:00.133 --join   # フレーム単位
 kittoku-cli --help
 ```
 

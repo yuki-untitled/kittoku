@@ -26,6 +26,8 @@ The names are Japanese wordplay: *kittoku* means "cut it now", and *tottoku* mea
 4. Choose the output format (Same as source / TS .ts / M2TS .m2ts / MTS·AVCHD .mts)
 5. Click "Export" (one file per segment, or join them into one file)
 
+**Smart cut** (MPEG-2 TV recordings): turn on "Smart cut" to the right of the position display, then ← / → move one frame at a time and cuts become frame-accurate (Ctrl + ← / → jumps between keyframes). Only a few frames around each cut are re-encoded; everything else stays lossless. Requires ffmpeg.
+
 If it is easier to pick the parts you do not want, such as commercials, switch the segment list to "Remove". Everything except the added segments is joined into one file.
 
 | Key | Action |
@@ -72,6 +74,7 @@ go build -o kittoku-cli ./cmd/kittoku-cli
 kittoku-cli info recording.ts
 kittoku-cli cut recording.ts -o program.ts --remove --range 0:12:30-0:14:00 --range 0:27:00-0:28:30
 kittoku-cli cut --project recording.ktk -o program.ts
+kittoku-cli cut recording.ts -o program.ts --smart --remove --range 0:12:30.400-0:14:00.133 --join   # frame-accurate
 kittoku-cli --help
 ```
 
