@@ -30,6 +30,8 @@ kittoku で切っとく、tottoku でとっとく。tottoku のカット編集�
 
 **スマートカット**（地デジの MPEG-2）: 現在位置の右の「スマートカット」をオンにすると、← / → で 1 フレームずつ動かし、フレーム単位で切れます（Ctrl + ← / → でキーフレームへ）。切る位置の前後のわずかな部分だけを作り直し、残りは無劣化のままです。ffmpeg が必要です。
 
+**字幕**（地デジ・BS の録画）: 現在位置の字幕がプレビューに重なって表示されます（「表示」メニューで切り替え）。区間リストの上の「字幕」タブでは、字幕を一覧・検索でき、選ぶとその場面へ移ります。MP4 に書き出すと、字幕はオン・オフできる字幕として入ります。
+
 CM のように「いらない部分」を選ぶほうが楽なときは、区間リストの上で「消す区間」に切り替えます。追加した区間を除いた残りが、1つのファイルにつながって書き出されます。
 
 | キー | 動作 |
@@ -78,6 +80,7 @@ kittoku-cli cut 録画.ts -o 本編.ts --remove --range 0:12:30-0:14:00 --range 
 kittoku-cli cut --project 録画.ktk -o 本編.ts
 kittoku-cli cut 録画.ts -o 本編.ts --smart --remove --range 0:12:30.400-0:14:00.133 --join   # フレーム単位
 kittoku-cli convert 録画.ts -o 録画.mp4 --codec h264 --quality standard   # MP4 に変換
+kittoku-cli captions 録画.ts -o 録画.srt   # 字幕を SRT で書き出す
 kittoku-cli --help
 ```
 

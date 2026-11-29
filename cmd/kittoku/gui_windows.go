@@ -264,10 +264,15 @@ const (
 	idMenuLangJa
 	idMenuLangEn
 	idMenuThumbs
+	idMenuCaptions
 	idSmart
 	idCodec
 	idQuality
 	idRes
+	idTabSegs
+	idTabCaps
+	idCapSearch
+	idCapList
 )
 
 // 出力形式。psize: 0=元と同じ / 188=TS / 192=M2TS系(BDAV, AVCHD)
@@ -357,6 +362,14 @@ type App struct {
 	showThumbs bool
 	stripImgs  map[stripKey]*thumbImg
 	stripSeq   int
+	// 字幕。仕様: docs/spec/captions.md
+	edSearch, capList uintptr
+	capTab            bool // 区間リストの欄に字幕の一覧を出している
+	captions          []core.Caption
+	capLoaded         bool
+	capRows           []int // 一覧の各行の字幕の番号
+	showCaptions      bool
+	capFonts          map[[2]int]uintptr // 字幕の書体（高さ・幅ごと）
 
 	info   *core.TSInfo
 	bounds []core.KF
@@ -385,7 +398,7 @@ type App struct {
 	lastPBPos int
 }
 
-var A = &App{q: make(chan func(), 1024), btn: map[int]uintptr{}, stripImgs: map[stripKey]*thumbImg{}}
+var A = &App{q: make(chan func(), 1024), btn: map[int]uintptr{}, stripImgs: map[stripKey]*thumbImg{}, capFonts: map[[2]int]uintptr{}}
 
 func (a *App) S(v int) int { return v * a.dpi / 96 }
 
@@ -424,7 +437,7 @@ func (a *App) makeFonts() {
 }
 
 func (a *App) allControls() []uintptr {
-	hs := []uintptr{a.lblFile, a.lblInfo, a.lblStatus, a.list, a.lblFmt, a.cmbFmt}
+	hs := []uintptr{a.lblFile, a.lblInfo, a.lblStatus, a.list, a.lblFmt, a.cmbFmt, a.edSearch, a.capList}
 	for _, h := range a.btn {
 		hs = append(hs, h)
 	}
@@ -450,6 +463,7 @@ func (a *App) createControls() {
 	a.lblFmt = a.mk("STATIC", "", ssLeft|ssNoPrefix, 0)
 	a.cmbFmt = a.mk("COMBOBOX", "", cbsDropList|wsVScroll|wsTabStop, idFormat)
 	a.createConvertControls()
+	a.createCaptionControls()
 	a.pbar = a.mk("msctls_progress32", "", 0, idProgress)
 	sendMsg(a.pbar, pbmSetRange32, 0, 1000)
 	a.lblStatus = a.mk("STATIC", "", ssLeft|ssNoPrefix|ssEndEllipsis, 0)
@@ -485,8 +499,14 @@ func (a *App) layout(w, h int) {
 	a.layoutConvert(m, y+S(2), w)
 	y -= S(100)
 	mv(a.list, m, y, w-2*m-S(100), S(96))
+	mv(a.capList, m, y, w-2*m, S(96))
 	mv(a.btn[idDelSeg], w-m-S(92), y, S(92), S(30))
 	mv(a.btn[idClrSeg], w-m-S(92), y+S(36), S(92), S(30))
+	// 区間リストと字幕の一覧のタブ、字幕の検索欄。仕様: docs/spec/captions.md#字幕の一覧から移動
+	y -= S(28)
+	mv(a.btn[idTabSegs], m, y, S(90), S(24))
+	mv(a.btn[idTabCaps], m+S(92), y, S(90), S(24))
+	mv(a.edSearch, m+S(196), y+S(1), S(300), S(22))
 	y -= S(24)
 	a.rcSel = RECT{int32(m), int32(y), int32(w - m - S(220)), int32(y + S(22))}
 	mv(a.btn[idModeKeep], w-m-S(210), y, S(100), S(22))
@@ -590,6 +610,7 @@ func (a *App) draw(dc uintptr, w, h int) {
 		}
 		drawText(dc, msg, p, dtCenter|dtVCenter|dtSingleLine)
 	}
+	a.drawCaption(dc)
 	a.drawStrip(dc)
 
 	if a.info == nil || len(a.bounds) == 0 {
@@ -685,6 +706,7 @@ func (a *App) goTo(i int) {
 		i = a.posCount() - 1
 	}
 	a.cur = i
+	a.syncCaptionSel()
 	a.invalidate()
 	call(pSetTimer, a.hwnd, 1, 180, 0) // サムネイル取得をデバウンス
 }
@@ -814,6 +836,7 @@ func (a *App) openSource(path string, after func()) {
 	a.cancel.Store(false)
 	a.info, a.bounds, a.segs, a.thumb = nil, nil, nil, nil
 	a.stripImgs = map[stripKey]*thumbImg{}
+	a.captions, a.capLoaded = nil, false
 	a.refreshList()
 	setText(a.lblFile, filepath.Base(path))
 	setText(a.lblInfo, i18n.T("info.scanning"))
@@ -846,6 +869,7 @@ func (a *App) openSource(path string, after func()) {
 			if r := a.smartReason(); r != "" {
 				setText(a.lblStatus, r) // スマートカットを使えない理由。仕様: docs/spec/smart-cut.md#対応する映像
 			}
+			a.loadCaptions()
 			if after != nil {
 				after()
 			}
@@ -1266,6 +1290,12 @@ func (a *App) onCommand(id int) {
 		a.setLanguage("en")
 	case idMenuThumbs:
 		a.toggleThumbs()
+	case idMenuCaptions:
+		a.toggleCaptions()
+	case idTabSegs:
+		a.showCaptionTab(false)
+	case idTabCaps:
+		a.showCaptionTab(true)
 	case idSmart:
 		a.setSmart(sendMsg(a.btn[idSmart], bmGetCheck, 0, 0) == 1)
 	}
@@ -1329,7 +1359,7 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 	case wmGetMinMax:
 		if a.dpi > 0 {
 			mm := (*[10]int32)(unsafe.Pointer(lp))
-			mm[6], mm[7] = int32(a.S(980)), int32(a.S(760))
+			mm[6], mm[7] = int32(a.S(980)), int32(a.S(790))
 		}
 		return 0
 	case wmDpiChanged:
@@ -1340,8 +1370,14 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 		return 0
 	case wmCommand:
 		id := int(wp & 0xFFFF)
-		if wp>>16 == 1 { // CBN_SELCHANGE
+		if wp>>16 == enChange && id == idCapSearch {
+			a.refreshCaptionList()
+			return 0
+		}
+		if wp>>16 == 1 { // CBN_SELCHANGE・LBN_SELCHANGE
 			switch id {
+			case idCapList:
+				a.onCaptionSelect()
 			case idFormat:
 				a.onFormatChange()
 			case idCodec, idQuality, idRes:
@@ -1349,7 +1385,7 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 				a.markDirty()
 			}
 		}
-		if id >= idOpen && id <= idCancel || id >= idModeKeep && id <= idSmart {
+		if id >= idOpen && id <= idCancel || id >= idModeKeep && id <= idSmart || id == idTabSegs || id == idTabCaps {
 			a.onCommand(id)
 			call(pSetFocus, hwnd) // ボタンにフォーカスを残さずキー操作を有効に保つ
 		}
@@ -1431,6 +1467,7 @@ func main() {
 	a := A
 	initLang()
 	a.showThumbs = !loadSettings().HideThumbs
+	a.showCaptions = !loadSettings().HideCaptions
 	call(pSetProcessDPIAware)
 	hInst := call(pGetModuleHandleW, 0)
 	icc := INITCOMMONCONTROLSEX{Size: 8, ICC: 0xFFFF}

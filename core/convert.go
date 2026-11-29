@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -76,9 +77,10 @@ func parseProbe(s string) (*SourceInfo, error) {
 	return si, nil
 }
 
-// LosesData は、MP4 に入らない字幕・データ放送があるか。書き出す前に警告するため。
+// LosesData は、MP4 に入らないデータ放送があるか。書き出す前に警告するため。
+// 字幕は MP4 の字幕トラックとして入れるので、失われるものに含めない。
 // 仕様: docs/spec/convert.md#失われるものの事前の警告
-func (s *SourceInfo) LosesData() bool { return s.Captions || s.DataBcast }
+func (s *SourceInfo) LosesData() bool { return s.DataBcast }
 
 // CanRemux は、入れ替え（無劣化）できる映像かを返す（できなければ理由）。
 // 仕様: docs/spec/convert.md#mp4-に入れ替え再エンコードなし
@@ -140,9 +142,22 @@ func (o *ConvertOptions) videoFilter(si *SourceInfo) string {
 	return strings.Join(f, ",")
 }
 
+// ConvertResult は、MP4 に書き出した結果。
+type ConvertResult struct {
+	Captions int // 入れた字幕の数
+	Gaiji    int // 入れた字幕のうち、外字を「〓」に置き換えた数
+}
+
 // Convert は、区間 ranges をこの順につなげて、MP4 として outPath に書き出す。
-// progress には 0〜1 を渡す。
-func Convert(ctx context.Context, info *TSInfo, ranges []TimeRange, outPath string, opt ConvertOptions, progress func(float64)) error {
+// 元の録画に字幕があれば、字幕トラックとして入れる。progress には 0〜1 を渡す。
+// 仕様: docs/spec/captions.md#mp4-に字幕を残す
+func Convert(ctx context.Context, info *TSInfo, ranges []TimeRange, outPath string, opt ConvertOptions, progress func(float64)) (ConvertResult, error) {
+	var res ConvertResult
+	err := convert(ctx, info, ranges, outPath, opt, progress, &res)
+	return res, err
+}
+
+func convert(ctx context.Context, info *TSInfo, ranges []TimeRange, outPath string, opt ConvertOptions, progress func(float64), res *ConvertResult) error {
 	if opt.FFmpeg == "" {
 		return i18n.Err("err.no_ffmpeg_convert")
 	}
@@ -217,6 +232,15 @@ func Convert(ctx context.Context, info *TSInfo, ranges []TimeRange, outPath stri
 			return err
 		}
 	}
+	if si.Captions {
+		if err := addCaptions(ctx, info, ranges, outPath+".part", dir, opt, res); err != nil {
+			os.Remove(outPath + ".part")
+			if ctx.Err() != nil {
+				return ErrCancel
+			}
+			return err
+		}
+	}
 	if err := os.Rename(outPath+".part", outPath); err != nil {
 		os.Remove(outPath + ".part")
 		return err
@@ -225,6 +249,65 @@ func Convert(ctx context.Context, info *TSInfo, ranges []TimeRange, outPath stri
 		progress(1)
 	}
 	return nil
+}
+
+// addCaptions は、区間に合わせた字幕を、MP4 の字幕トラック（既定ではオフ）として part に足す。
+// 入れ替えでは区間がキーフレームに広がるので、広がったあとの時刻で切り出す。
+// 仕様: docs/spec/captions.md#mp4-に字幕を残す
+func addCaptions(ctx context.Context, info *TSInfo, ranges []TimeRange, part, dir string, opt ConvertOptions, res *ConvertResult) error {
+	cs, err := ReadCaptions(info, func() bool { return ctx.Err() != nil })
+	if err != nil {
+		return err
+	}
+	if opt.Remux {
+		ranges = snappedRanges(info, ranges)
+	}
+	cs = ClipCaptions(cs, ranges)
+	if len(cs) == 0 {
+		return nil
+	}
+	for _, c := range cs {
+		if c.Gaiji > 0 {
+			res.Gaiji++
+		}
+	}
+	res.Captions = len(cs)
+	srt := filepath.Join(dir, "subs.srt")
+	f, err := os.Create(srt)
+	if err != nil {
+		return err
+	}
+	err = WriteSRT(f, cs)
+	f.Close()
+	if err != nil {
+		return err
+	}
+	tmp := part + ".sub.mp4"
+	args := []string{"-v", "error", "-y", "-i", part, "-i", srt, "-map", "0", "-map", "1", "-c", "copy", "-c:s", "mov_text",
+		"-metadata:s:s:0", "language=jpn", "-disposition:s:0", "0", "-movflags", "+faststart", "-f", "mp4", tmp}
+	if err := runFFmpeg(ctx, opt.FFmpeg, args, 0, nil); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return os.Rename(tmp, part)
+}
+
+// snappedRanges は、入れ替えで実際に書き出す（キーフレームに広げた）時刻の区間。
+func snappedRanges(info *TSInfo, ranges []TimeRange) []TimeRange {
+	b := info.Boundaries()
+	tOf := func(pkt int64) float64 {
+		i := sort.Search(len(b), func(i int) bool { return b[i].Pkt >= pkt })
+		if i < len(b) {
+			return b[i].T
+		}
+		return info.Duration
+	}
+	out := make([]TimeRange, len(ranges))
+	for i, r := range ranges {
+		s, e := SnapRange(info, r.Start, r.End)
+		out[i] = TimeRange{tOf(s), tOf(e)}
+	}
+	return out
 }
 
 // ffTime は、時刻（キーフレームの時刻と同じ基準）を、ffmpeg の時刻に直す。

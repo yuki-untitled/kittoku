@@ -17,6 +17,7 @@ struct KittokuApp: App {
                     delegate.model = model
                     KeyHandler.install(model)
                     delegate.openPending()
+                    Snapshot.runIfRequested(model)
                 }
         }
         .commands {
@@ -25,6 +26,8 @@ struct KittokuApp: App {
                     .keyboardShortcut("o")
             }
             CommandGroup(after: .sidebar) {
+                Toggle(model.t("menu.captions").replacingOccurrences(of: "(&C)", with: "").replacingOccurrences(of: "&", with: ""),
+                       isOn: Binding(get: { model.showCaptions }, set: { _ in model.toggleCaptions() }))
                 Toggle(model.t("menu.thumbs").replacingOccurrences(of: "(&T)", with: "").replacingOccurrences(of: "&", with: ""),
                        isOn: Binding(get: { model.showThumbs }, set: { _ in model.toggleThumbs() }))
             }

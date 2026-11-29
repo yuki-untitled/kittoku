@@ -192,11 +192,13 @@ func (a *App) runConvert(ctx context.Context, cancel func(), info *core.TSInfo, 
 	defer cancel()
 	var outs []string
 	var err error
+	gaiji := 0
 	start := time.Now()
 	for n, j := range jobs {
 		nn, name := n, filepath.Base(j.out)
 		last := -1
-		err = core.Convert(ctx, info, j.ranges, j.out, opt, func(p float64) {
+		var res core.ConvertResult
+		res, err = core.Convert(ctx, info, j.ranges, j.out, opt, func(p float64) {
 			if v := int(p * 200); v != last {
 				last = v
 				total := (float64(nn) + p) / float64(len(jobs))
@@ -217,9 +219,15 @@ func (a *App) runConvert(ctx context.Context, cancel func(), info *core.TSInfo, 
 		if err != nil {
 			break
 		}
+		gaiji += res.Gaiji
 		outs = append(outs, j.out)
 	}
-	a.post(func() { finish(outs, err) })
+	a.post(func() {
+		finish(outs, err)
+		if err == nil && gaiji > 0 { // 外字を置き換えた字幕の数を知らせる。仕様: docs/spec/captions.md#mp4-に字幕を残す
+			msgBox(a.hwnd, i18n.T("msg.captions_gaiji", gaiji), mbIconInfo)
+		}
+	})
 }
 
 // fmtDuration は、「約 3 分」「約 40 秒」のような、おおよその長さ。

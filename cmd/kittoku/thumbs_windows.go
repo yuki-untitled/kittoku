@@ -1,6 +1,6 @@
 package main
 
-// サムネイル一覧（Windows 版）: プレビューの下に、現在位置と前後のキーフレームを 7 枚並べる。
+// サムネイル一覧（Windows 版）: プレビューの下に、現在位置と前後のキーフレームを、映像の縦横比の枠で幅に入るだけ並べる。
 // 仕様: docs/spec/preview.md#サムネイル一覧
 
 import (
@@ -23,7 +23,7 @@ const stripCacheMax = 300
 // stripPositions は、いま一覧に並べる位置（空の枠は -1）。
 func (a *App) stripPositions() []int {
 	if !a.need() {
-		return editor.ThumbStrip(0, 0, nil, nil)
+		return editor.ThumbStrip(0, 0, a.stripSide(), nil, nil)
 	}
 	end := a.posCount() - 1
 	prev := func(i int) int { return i - 1 } // キーフレームの境界の番号は、そのままキーフレームの順
@@ -40,7 +40,21 @@ func (a *App) stripPositions() []int {
 		}
 		next = func(i int) int { return a.fr.KeyAtOrAfter(i + 1) }
 	}
-	return editor.ThumbStrip(a.cur, end, prev, next)
+	return editor.ThumbStrip(a.cur, end, a.stripSide(), prev, next)
+}
+
+// videoAspect は、映像の表示の縦横比（幅 / 高さ）。プレビューを取得するまでは 16:9 とみなす。
+func (a *App) videoAspect() float64 {
+	if a.thumb != nil && a.thumb.w > 0 && a.thumb.h > 0 {
+		return float64(a.thumb.w) / float64(a.thumb.h)
+	}
+	return 16.0 / 9
+}
+
+// stripSide は、一覧の幅に入るだけ並べたときの、現在位置の片側の枚数。
+func (a *App) stripSide() int {
+	r := a.rcStrip
+	return editor.StripSide(float64(r.Right-r.Left), float64(r.Bottom-r.Top), a.videoAspect(), float64(a.S(6)))
 }
 
 // frameArgs は、位置 i の静止画を取り出す ffmpeg の引数を作る関数。
@@ -87,7 +101,7 @@ func (a *App) startStrip() {
 		args []string
 	}
 	var jobs []job
-	wd := a.S(192)
+	wd := max(160, int(float64(a.rcStrip.Bottom-a.rcStrip.Top)*a.videoAspect()))
 	for _, p := range a.stripPositions() {
 		k := stripKey{a.smart, p}
 		if _, ok := a.stripImgs[k]; p >= 0 && !ok {
@@ -116,13 +130,14 @@ func (a *App) startStrip() {
 	}()
 }
 
-// stripCell は、一覧の k 番目の枠。
+// stripCell は、一覧の k 番目の枠（映像の縦横比。並び全体を一覧の中央に寄せる）。
 func (a *App) stripCell(k int) RECT {
 	r := a.rcStrip
 	gap := a.S(6)
-	n := len(editor.ThumbStrip(0, 0, nil, nil))
-	cw := (int(r.Right-r.Left) - gap*(n-1)) / n
-	x := int(r.Left) + k*(cw+gap)
+	n := 2*a.stripSide() + 1
+	cw := int(float64(r.Bottom-r.Top) * a.videoAspect())
+	total := n*cw + (n-1)*gap
+	x := int(r.Left) + (int(r.Right-r.Left)-total)/2 + k*(cw+gap)
 	return RECT{int32(x), r.Top, int32(x + cw), r.Bottom}
 }
 
@@ -136,20 +151,19 @@ func (a *App) drawStrip(dc uintptr) {
 		drawText(dc, i18n.T("preview.no_ffmpeg"), a.rcStrip, dtCenter|dtVCenter|dtSingleLine|dtEndEllipsis|dtNoPrefix)
 		return
 	}
+	side := a.stripSide()
 	for k, p := range a.stripPositions() {
 		c := a.stripCell(k)
-		fillRect(dc, int(c.Left), int(c.Top), int(c.Right), int(c.Bottom), rgb(60, 60, 60))
 		if p < 0 {
-			continue // 空の枠
+			fillRect(dc, int(c.Left), int(c.Top), int(c.Right), int(c.Bottom), rgb(60, 60, 60)) // 空の枠
+			continue
 		}
-		pad := a.S(3)
-		in := RECT{c.Left + int32(pad), c.Top + int32(pad), c.Right - int32(pad), c.Bottom - int32(pad)}
-		fillRect(dc, int(in.Left), int(in.Top), int(in.Right), int(in.Bottom), rgb(17, 17, 17))
+		fillRect(dc, int(c.Left), int(c.Top), int(c.Right), int(c.Bottom), rgb(17, 17, 17))
 		if img := a.stripImgs[stripKey{a.smart, p}]; img != nil {
-			drawImage(dc, img, in)
+			drawImage(dc, img, c) // 枠は映像と同じ縦横比なので、余白なく収まる
 		}
-		if k == editor.StripSide { // 現在位置は枠で強調する
-			b := int32(pad)
+		if k == side { // 現在位置は枠で強調する（絵の上に重ねる）
+			b := int32(a.S(3))
 			col := rgb(224, 154, 0)
 			fillRect(dc, int(c.Left), int(c.Top), int(c.Right), int(c.Top+b), col)
 			fillRect(dc, int(c.Left), int(c.Bottom-b), int(c.Right), int(c.Bottom), col)

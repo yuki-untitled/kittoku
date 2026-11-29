@@ -30,6 +30,8 @@ The names are Japanese wordplay: *kittoku* means "cut it now", and *tottoku* mea
 
 **Smart cut** (MPEG-2 TV recordings): turn on "Smart cut" to the right of the position display, then ← / → move one frame at a time and cuts become frame-accurate (Ctrl + ← / → jumps between keyframes). Only a few frames around each cut are re-encoded; everything else stays lossless. Requires ffmpeg.
 
+**Subtitles** (Japanese TV recordings): the subtitle at the current position is shown over the preview (toggle it in the "View" menu). The "Subtitles" tab above the segment list lists and searches all subtitles; pick one to jump there. When you export to MP4, subtitles are included as a track you can turn on or off.
+
 If it is easier to pick the parts you do not want, such as commercials, switch the segment list to "Remove". Everything except the added segments is joined into one file.
 
 | Key | Action |
@@ -78,6 +80,7 @@ kittoku-cli cut recording.ts -o program.ts --remove --range 0:12:30-0:14:00 --ra
 kittoku-cli cut --project recording.ktk -o program.ts
 kittoku-cli cut recording.ts -o program.ts --smart --remove --range 0:12:30.400-0:14:00.133 --join   # frame-accurate
 kittoku-cli convert recording.ts -o recording.mp4 --codec h264 --quality standard   # convert to MP4
+kittoku-cli captions recording.ts -o recording.srt   # export subtitles as SRT
 kittoku-cli --help
 ```
 

@@ -44,17 +44,42 @@ func TestThumbStrip(t *testing.T) {
 		{"末尾", 100, []int{70, 80, 90, 100, -1, -1, -1}},
 	}
 	for _, c := range cases {
-		if got := ThumbStrip(c.cur, 100, prev, next); !slices.Equal(got, c.want) {
+		if got := ThumbStrip(c.cur, 100, 3, prev, next); !slices.Equal(got, c.want) {
 			t.Errorf("%s（%d）: %v、期待 %v", c.name, c.cur, got, c.want)
 		}
 	}
 	// 受入基準 6: 右端をクリックすると、3 つ後のキーフレームが中心になる
-	s := ThumbStrip(40, 100, prev, next)
-	if s2 := ThumbStrip(s[len(s)-1], 100, prev, next); s2[StripSide] != 70 || s2[0] != 40 {
+	s := ThumbStrip(40, 100, 3, prev, next)
+	if s2 := ThumbStrip(s[len(s)-1], 100, 3, prev, next); s2[3] != 70 || s2[0] != 40 {
 		t.Errorf("右端をクリックしたあと %v", s2)
 	}
-	if got := ThumbStrip(0, 0, prev, next); !slices.Equal(got, []int{-1, -1, -1, -1, -1, -1, -1}) {
+	// 前後に並べる数を変えられる
+	if got := ThumbStrip(40, 100, 5, prev, next); !slices.Equal(got, []int{-1, 0, 10, 20, 30, 40, 50, 60, 70, 80, 90}) {
+		t.Errorf("片側 5 枚 %v", got)
+	}
+	if got := ThumbStrip(0, 0, 3, prev, next); !slices.Equal(got, []int{-1, -1, -1, -1, -1, -1, -1}) {
 		t.Errorf("空のファイル: %v", got)
+	}
+}
+
+// 受入基準 5-2: 一覧の幅に入る最大の奇数の枚数（前後が同じ数）になる。広いほど多く並ぶ
+func TestStripSide(t *testing.T) {
+	cases := []struct {
+		width float64
+		want  int
+	}{
+		{1000, 2}, // 枠の幅 160（高さ 90・16:9）+ 間隔 6 → 6 枚入る → 5 枚（片側 2）
+		{1160, 3}, // 7 枚
+		{1900, 5}, // 11 枚
+		{300, 1},  // 狭くても前後 1 枚ずつ
+	}
+	for _, c := range cases {
+		if got := StripSide(c.width, 90, 16.0/9, 6); got != c.want {
+			t.Errorf("幅 %.0f: 片側 %d 枚、期待 %d", c.width, got, c.want)
+		}
+	}
+	if a, b := StripSide(1000, 90, 4.0/3, 6), StripSide(1000, 90, 16.0/9, 6); a <= b {
+		t.Errorf("4:3 の枠は細いので多く並ぶはず（4:3 で %d、16:9 で %d）", a, b)
 	}
 }
 

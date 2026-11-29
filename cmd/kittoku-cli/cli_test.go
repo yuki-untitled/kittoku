@@ -387,3 +387,16 @@ func TestConvert(t *testing.T) {
 		t.Errorf("コーデックの誤り: 終了コード %d", r.code)
 	}
 }
+
+// 字幕の無い録画では、字幕が無い旨を出して終了コード 0。実際の録画の字幕は core のテストで確かめる。
+// 仕様: docs/spec/cli.md#captions-の指定
+func TestCaptionsNone(t *testing.T) {
+	src := testSource(t)
+	r := runCLI(t, nil, "captions", src)
+	if r.code != exitOK || r.stdout != "" || !strings.Contains(r.stderr, "字幕がありません") {
+		t.Errorf("終了コード %d・出力 %q・エラー %q", r.code, r.stdout, r.stderr)
+	}
+	if r := runCLI(t, nil, "captions", src, "--format", "ts"); r.code != exitUsage {
+		t.Errorf("使えない指定で終了コード %d", r.code)
+	}
+}

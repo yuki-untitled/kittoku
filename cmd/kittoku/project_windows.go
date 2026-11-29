@@ -69,6 +69,11 @@ func (a *App) createMenu() {
 		thumbs |= mfChecked
 	}
 	add(view, thumbs, idMenuThumbs, i18n.T("menu.thumbs"))
+	caps := uintptr(mfString)
+	if a.showCaptions {
+		caps |= mfChecked
+	}
+	add(view, caps, idMenuCaptions, i18n.T("menu.captions"))
 
 	bar := call(pCreateMenu)
 	call(pAppendMenuW, bar, mfPopup, file, uintptr(unsafe.Pointer(w16(i18n.T("menu.file")))))

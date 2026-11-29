@@ -30,7 +30,7 @@ func TestConvert_Samples(t *testing.T) {
 			sizes := map[string]int64{}
 			for _, codec := range []string{"h264", "av1"} {
 				out := filepath.Join(dir, codec+".mp4")
-				if err := Convert(context.Background(), info, r, out, ConvertOptions{FFmpeg: "ffmpeg", Codec: codec}, nil); err != nil {
+				if _, err := Convert(context.Background(), info, r, out, ConvertOptions{FFmpeg: "ffmpeg", Codec: codec}, nil); err != nil {
 					t.Fatalf("%s: %v", codec, err)
 				}
 				st, _ := os.Stat(out)
@@ -67,4 +67,50 @@ func firstLine(s string) string {
 		return s[:i]
 	}
 	return s
+}
+
+// 受入基準 6（captions.md）: 字幕のある録画を区間で MP4 にすると、字幕トラックが 1 本入り、時刻が区間に合わせてずれる。
+// 仕様: docs/spec/captions.md#受入基準
+func TestConvert_CaptionsSample(t *testing.T) {
+	ss := sampletest.Filter(t, mpeg2Samples(t), "切れ端", func(s sampletest.Sample) bool {
+		st, err := os.Stat(s.Path)
+		return err == nil && st.Size() < 300<<20
+	})
+	for _, s := range ss {
+		info, err := Scan(s.Path, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cs, _ := ReadCaptions(info, nil)
+		var c *Caption
+		for i := range cs {
+			if cs[i].Start > 5 && cs[i].End < info.Duration-5 {
+				c = &cs[i]
+				break
+			}
+		}
+		if c == nil {
+			continue // 字幕の無い切れ端
+		}
+		r := TimeRange{c.Start - 3, c.End + 2}
+		out := filepath.Join(t.TempDir(), "c.mp4")
+		res, err := Convert(context.Background(), info, []TimeRange{r}, out, ConvertOptions{FFmpeg: "ffmpeg", Quality: "small"}, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", s.Name, err)
+		}
+		if sub := probeStreams(t, out, "s"); len(sub) != 1 || sub[0]["codec_name"] != "mov_text" || res.Captions == 0 {
+			t.Fatalf("%s: 字幕トラック %v（%d 件）", s.Name, sub, res.Captions)
+		}
+		o, err := exec.Command("ffmpeg", "-v", "error", "-i", out, "-map", "0:s:0", "-f", "srt", "-").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		first := strings.SplitN(strings.TrimSpace(string(o)), "\n", 3)
+		if len(first) < 3 || !strings.HasPrefix(first[1], "00:00:03,") && !strings.HasPrefix(first[1], "00:00:02,9") {
+			t.Errorf("%s: 最初の字幕の時刻 %q、期待 3 秒前後（元 %.3f 秒の「%s」）", s.Name, first, c.Start, c.Text)
+		}
+		t.Logf("%s: %s", s.Name, strings.ReplaceAll(string(o[:min(len(o), 120)]), "\n", " / "))
+		return
+	}
+	t.Skip("字幕のある切れ端が無い")
 }

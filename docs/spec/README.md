@@ -15,6 +15,7 @@
 | [preview.md](preview.md) | プレビューとサムネイル一覧 | 含む | Windows で実装済み（縦横比・インターレース対策・フレーム単位のプレビューと、サムネイル一覧の並べ方は自動テストあり。一覧の表示とクリックは実機で未確認） |
 | [smart-cut.md](smart-cut.md) | 端だけ再エンコードして、フレーム単位で切る | 含む | MPEG-2 は core・CLI・Windows の画面で実装済み（受入基準 1〜7・9 を自動テストで確認）。H.264 と受入基準 12（実機の確認）は未 |
 | [convert.md](convert.md) | MP4 への入れ替え・変換 | 含む | 初版の範囲（入れ替え・かんたん設定）を core・CLI・Windows の画面で実装済み。詳細設定などは v0.2 以降 |
+| [captions.md](captions.md) | 字幕の読み取り・プレビューへの表示・一覧から移動・MP4 への字幕トラック | 未定 | core・CLI・Windows・Mac で実装済み（読み取り・終わりの時刻・配置・外字の絵・検索・MP4 の字幕トラックは自動テストあり。テレビと同じ見た目は Mac で描いた画像を確認済み、Windows は実機で未確認。受入基準 1 は「字幕の例」待ち） |
 | [cm-detect.md](cm-detect.md) | CM の自動検出（手がかり選択式） | 未定 | 未実装 |
 | [release.md](release.md) | 配布（Windows / Mac、ffmpeg 同梱） | 含む | 未実装 |
 | [sample-tests.md](sample-tests.md) | 実際の録画を使うテスト（録画はリポジトリに入れない） | 含む | 実装済み（読み込み・切り出し・プレビューのテスト） |

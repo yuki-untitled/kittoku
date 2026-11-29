@@ -31,29 +31,38 @@ func PreviewFrameArgs(path string, seekT float64, pts int64, wd int) []string {
 		"-frames:v", "1", "-vf", vf, "-f", "image2pipe", "-vcodec", "ppm", "-"}
 }
 
-// StripSide は、サムネイル一覧の、現在位置の片側に並べる枚数。
-const StripSide = 3
+// StripSide は、一覧の幅 width・枠の高さ height・映像の縦横比 aspect（幅 / 高さ）・枠の間隔 gap のとき、
+// 現在位置の片側に並べる枚数（幅に入る最大の奇数の枚数になるように。1 以上）。
+// 仕様: docs/spec/preview.md#サムネイル一覧
+func StripSide(width, height, aspect, gap float64) int {
+	cw := height * aspect
+	if cw <= 0 {
+		return 1
+	}
+	n := int((width + gap) / (cw + gap))
+	return max(1, (n-1)/2)
+}
 
-// ThumbStrip は、サムネイル一覧に並べる位置（左から 2*StripSide+1 個、空の枠は -1）。
+// ThumbStrip は、サムネイル一覧に並べる位置（左から 2*side+1 個、空の枠は -1）。
 // 中央は現在位置 cur（末尾 cur == end でもそのまま。絵は最後のフレームを出す）。左右には、prev / next でたどったキーフレームを並べる。
 // prev(i) は i より前のキーフレーム（無ければ -1）、next(i) は i より後のキーフレーム（無ければ -1 か end 以上）。
 // 仕様: docs/spec/preview.md#サムネイル一覧
-func ThumbStrip(cur, end int, prev, next func(int) int) []int {
-	out := make([]int, 2*StripSide+1)
+func ThumbStrip(cur, end, side int, prev, next func(int) int) []int {
+	out := make([]int, 2*side+1)
 	for i := range out {
 		out[i] = -1
 	}
 	if end <= 0 {
 		return out
 	}
-	out[StripSide] = cur
-	for i, p := StripSide-1, cur; i >= 0; i-- {
+	out[side] = cur
+	for i, p := side-1, cur; i >= 0; i-- {
 		if p = prev(p); p < 0 {
 			break
 		}
 		out[i] = p
 	}
-	for i, p := StripSide+1, cur; i < len(out) && cur < end; i++ {
+	for i, p := side+1, cur; i < len(out) && cur < end; i++ {
 		if p = next(p); p < 0 || p >= end {
 			break
 		}

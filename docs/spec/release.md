@@ -35,6 +35,7 @@
 - Mac 版の ffmpeg の入手先は、Mac 版のパッケージを作るときに決める（Apple Silicon と Intel の両方が要る）
 - x264・x265 を含むため、同梱する ffmpeg は GPL になる。ffmpeg は kittoku とは別のプログラムとして同梱し、kittoku 本体は MIT ライセンスのままにする
 - `THIRD_PARTY_LICENSES` に、同梱した ffmpeg のライセンス文、バージョン、ビルドの設定、ソースコードの入手先を記載する
+- 字幕の読み取りと配置は libaribcaption（MIT ライセンス）の処理と表を Go に移して使っている（[captions.md](captions.md)）。`THIRD_PARTY_LICENSES` に、libaribcaption の著作権表示とライセンス文も記載する
 - ffmpeg のバイナリはリポジトリに入れない（パッケージを作るときに取得する）
 
 ### 公開の条件
@@ -65,3 +66,4 @@
 - なし: MP4 変換で AV1 を選べるようにしたため、同梱する ffmpeg のエンコーダに AV1 を加えた
 - なし: 兄弟ツールの tottoku と名前をそろえるため、名称を TSKiri から kittoku（切っとく）に変えた
 - なし: Windows 版の ffmpeg の入手先（BtbN の GPL 版）、Mac 版の対応 CPU（ユニバーサル版）と対応 OS（macOS 14 以降）を決めた
+- なし: 字幕の読み取りに libaribcaption の文字の対応表を使うため、そのライセンス文を同梱することを追記した

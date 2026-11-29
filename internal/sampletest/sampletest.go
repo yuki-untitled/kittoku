@@ -29,6 +29,14 @@ type Desc struct {
 	Checks []string `json:"確かめたいこと,omitempty"`
 	// CM の境目の正解（フレーム番号）。CM 検出の精度の確認に使う。仕様: docs/spec/cm-detect.md
 	CMFrames []int `json:"CMの境目_フレーム,omitempty"`
+	// 字幕の正解（利用者が目で確かめたもの）。仕様: docs/spec/captions.md#受入基準
+	Captions []CaptionExample `json:"字幕の例,omitempty"`
+}
+
+// CaptionExample は、字幕の正解の 1 件（開始の秒と本文。改行は「\n」）。
+type CaptionExample struct {
+	Sec  float64 `json:"秒"`
+	Text string  `json:"本文"`
 }
 
 // Sample は録画 1 本と、その説明。

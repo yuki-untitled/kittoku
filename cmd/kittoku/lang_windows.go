@@ -41,6 +41,8 @@ type settings struct {
 	Lang string `json:"lang,omitempty"`
 	// HideThumbs: サムネイル一覧を隠す。仕様: docs/spec/preview.md#サムネイル一覧
 	HideThumbs bool `json:"hide_thumbs,omitempty"`
+	// HideCaptions: プレビューに字幕を重ねない。仕様: docs/spec/captions.md#プレビューに重ねる
+	HideCaptions bool `json:"hide_captions,omitempty"`
 }
 
 // settingsPath は利用者ごとの設定ファイル（%APPDATA%\kittoku\settings.json）。
@@ -120,6 +122,7 @@ func (a *App) applyTexts() {
 		setText(a.lblStatus, i18n.T("status.idle"))
 	}
 	a.applyConvertTexts()
+	a.applyCaptionTexts()
 	a.createMenu()
 	a.refreshList()
 	a.updateTitle()

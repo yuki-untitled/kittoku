@@ -13,7 +13,7 @@ struct ContentView: View {
             PreviewPane()
                 .frame(minHeight: 160, maxHeight: .infinity)
             if m.showThumbs {
-                ThumbStrip().frame(height: 78)
+                ThumbStrip().frame(height: 84)
             }
             positionRow
             TimelineView().frame(height: 56)
@@ -94,19 +94,32 @@ struct ContentView: View {
         }
     }
 
+    /// 区間リストと字幕の一覧を、タブで切り替える。仕様: docs/spec/captions.md#字幕の一覧から移動
     private var segmentList: some View {
         @Bindable var m = m
-        return HStack(alignment: .top) {
-            List(m.segs, selection: $m.selectedSeg) { s in
-                Text(s.text).monospacedDigit().tag(s.id)
+        return VStack(alignment: .leading, spacing: 4) {
+            Picker("", selection: $m.listTab) {
+                Text(m.t("tab.segments")).tag(0)
+                Text(m.t("tab.captions")).tag(1)
             }
-            .frame(height: 96)
-            .border(Color.secondary.opacity(0.3))
-            VStack {
-                Button(m.t("btn.del_seg")) { m.delSeg() }.disabled(m.selectedSeg == nil)
-                Button(m.t("btn.clear_segs")) { m.clearSegs() }.disabled(m.segs.isEmpty)
+            .pickerStyle(.segmented)
+            .fixedSize()
+            if m.listTab == 0 {
+                HStack(alignment: .top) {
+                    List(m.segs, selection: $m.selectedSeg) { s in
+                        Text(s.text).monospacedDigit().tag(s.id)
+                    }
+                    .frame(height: 96)
+                    .border(Color.secondary.opacity(0.3))
+                    VStack {
+                        Button(m.t("btn.del_seg")) { m.delSeg() }.disabled(m.selectedSeg == nil)
+                        Button(m.t("btn.clear_segs")) { m.clearSegs() }.disabled(m.segs.isEmpty)
+                    }
+                    .frame(width: 110)
+                }
+            } else {
+                CaptionList()
             }
-            .frame(width: 110)
         }
     }
 
@@ -134,6 +147,39 @@ struct ContentView: View {
     }
 }
 
+/// 字幕の一覧: 検索欄と、開始時刻・本文。選ぶとその字幕の開始時刻へ移る。現在位置の字幕を強調する。
+/// 仕様: docs/spec/captions.md#字幕の一覧から移動
+struct CaptionList: View {
+    @Environment(AppModel.self) private var m
+
+    var body: some View {
+        @Bindable var m = m
+        VStack(alignment: .leading, spacing: 4) {
+            TextField(m.t("captions.search"), text: $m.captionQuery).textFieldStyle(.roundedBorder).frame(maxWidth: 320)
+            ScrollViewReader { proxy in
+                List(m.captionItems) { c in
+                    Text(c.text).lineLimit(1).monospacedDigit()
+                        .fontWeight(c.id == m.captionIdx ? .bold : .regular)
+                        .listRowBackground(c.id == m.captionIdx ? Color.accentColor.opacity(0.25) : Color.clear)
+                        .contentShape(Rectangle())
+                        .onTapGesture { m.goToCaption(c.id) }
+                        .id(c.id)
+                }
+                .overlay {
+                    if m.isOpen && m.captionsLoaded && m.captionItems.isEmpty && m.captionQuery.isEmpty {
+                        Text(m.t("captions.none")).foregroundStyle(.secondary)
+                    }
+                }
+                .onChange(of: m.captionIdx) { _, i in
+                    if i >= 0 { withAnimation { proxy.scrollTo(i, anchor: .center) } }
+                }
+            }
+            .frame(height: 96)
+            .border(Color.secondary.opacity(0.3))
+        }
+    }
+}
+
 /// 現在位置の静止画。プレーヤーで再生したときと同じ縦横比で出す（Go 側で縦横比を直してある）。
 /// 仕様: docs/spec/preview.md#現在位置のプレビュー
 struct PreviewPane: View {
@@ -146,6 +192,10 @@ struct PreviewPane: View {
                 Image(decorative: img, scale: 1).resizable().aspectRatio(contentMode: .fit)
             } else {
                 Text(message).foregroundStyle(Color(white: 0.67)).multilineTextAlignment(.center).padding()
+            }
+            // 現在位置の字幕を、テレビと同じ見た目で重ねる。仕様: docs/spec/captions.md#プレビューに重ねる
+            if m.showCaptions, let sc = m.screen {
+                CaptionOverlay(screen: sc, imageSize: m.preview.map { CGSize(width: $0.width, height: $0.height) })
             }
         }
     }
@@ -160,15 +210,25 @@ struct PreviewPane: View {
 /// 仕様: docs/spec/preview.md#サムネイル一覧
 struct ThumbStrip: View {
     @Environment(AppModel.self) private var m
+    private let gap = 6.0
 
     var body: some View {
         if m.isOpen && m.ffmpeg.isEmpty {
             Text(m.t("preview.no_ffmpeg")).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            HStack(spacing: 6) {
-                ForEach(Array(cells.enumerated()), id: \.offset) { k, p in
-                    cell(k: k, pos: p)
+            GeometryReader { geo in
+                // 映像と同じ縦横比の枠を、一覧の幅に入るだけ並べ、並び全体を中央に寄せる
+                let h = geo.size.height
+                let cw = h * m.videoAspect
+                HStack(spacing: gap) {
+                    ForEach(Array(cells.enumerated()), id: \.offset) { k, p in
+                        cell(k: k, pos: p).frame(width: cw, height: h)
+                    }
                 }
+                .frame(width: geo.size.width, height: h)
+                .onAppear { m.setStripLayout(width: geo.size.width, height: h, gap: gap) }
+                .onChange(of: geo.size) { _, s in m.setStripLayout(width: s.width, height: s.height, gap: gap) }
+                .onChange(of: m.videoAspect) { _, _ in m.setStripLayout(width: geo.size.width, height: h, gap: gap) }
             }
         }
     }
@@ -179,15 +239,12 @@ struct ThumbStrip: View {
     private func cell(k: Int, pos: Int) -> some View {
         let current = k == cells.count / 2 && pos >= 0
         ZStack {
-            Color(white: 0.24)
-            if pos >= 0 {
-                Color(white: 0.07).padding(3)
-                if let img = m.thumb(pos) {
-                    Image(decorative: img, scale: 1).resizable().aspectRatio(contentMode: .fit).padding(3)
-                }
+            Color(white: pos >= 0 ? 0.07 : 0.24) // 空の枠は明るめの灰色
+            if pos >= 0, let img = m.thumb(pos) {
+                Image(decorative: img, scale: 1).resizable() // 枠は映像と同じ縦横比なので、余白なく収まる
             }
         }
-        .overlay(current ? RoundedRectangle(cornerRadius: 0).stroke(Color.orange, lineWidth: 3) : nil)
+        .overlay(current ? Rectangle().strokeBorder(Color.orange, lineWidth: 3) : nil)
         .contentShape(Rectangle())
         .onTapGesture { if pos >= 0 { m.goTo(pos) } }
     }

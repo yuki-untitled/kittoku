@@ -27,12 +27,17 @@ type Session struct {
 	Remove bool
 	// Smart: スマートカット。仕様: docs/spec/smart-cut.md
 	Smart bool
+	// Captions: 字幕（読み終わるまでは nil。CaptionsLoaded で区別する）。仕様: docs/spec/captions.md
+	Captions       []core.Caption
+	CaptionsLoaded bool
+	// Side: サムネイル一覧の、現在位置の片側に並べる枚数（画面の幅から決める）。仕様: docs/spec/preview.md#サムネイル一覧
+	Side int
 }
 
 // New は、解析済みの録画から、先頭にいて全体を選んだ状態を作る。
 func New(info *core.TSInfo) *Session {
 	b := info.Boundaries()
-	return &Session{Info: info, Bounds: b, Out: len(b) - 1}
+	return &Session{Info: info, Bounds: b, Out: len(b) - 1, Side: 3}
 }
 
 func (s *Session) smartOn() bool { return s.Smart && s.Frames != nil }
@@ -274,7 +279,7 @@ func (s *Session) StripPositions() []int {
 		}
 		next = func(i int) int { return s.Frames.KeyAtOrAfter(i + 1) }
 	}
-	return ThumbStrip(s.Cur, s.End(), prev, next)
+	return ThumbStrip(s.Cur, s.End(), max(s.Side, 1), prev, next)
 }
 
 // FrameArgs は、位置 i の静止画を幅 wd で取り出す ffmpeg の引数。
@@ -448,4 +453,41 @@ func (s *Session) SelText() string {
 		sel += "    " + r
 	}
 	return sel
+}
+
+// ------------------------------------------------------------------
+// 字幕（仕様: docs/spec/captions.md）
+// ------------------------------------------------------------------
+
+// CaptionIndex は、現在位置の時刻に表示されている字幕の番号（無ければ -1）。
+// 仕様: docs/spec/captions.md#プレビューに重ねる
+func (s *Session) CaptionIndex() int {
+	return core.CaptionAt(s.Captions, s.PosT(s.Cur))
+}
+
+// FilterCaptions は、query を含む字幕の番号（query が空ならすべて）。
+// 大文字・小文字、全角・半角、ひらがな・カタカナの違いは区別しない。
+// 仕様: docs/spec/captions.md#字幕の一覧から移動
+func (s *Session) FilterCaptions(query string) []int {
+	q := strings.TrimSpace(core.FoldForSearch(query))
+	var out []int
+	for i, c := range s.Captions {
+		if q == "" || strings.Contains(core.FoldForSearch(c.Text), q) {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// GoToCaption は、字幕 i の開始時刻に最も近い位置へ移る。
+func (s *Session) GoToCaption(i int) {
+	if i >= 0 && i < len(s.Captions) {
+		s.GoTo(s.NearestPos(s.Captions[i].Start))
+	}
+}
+
+// CaptionLine は、字幕の一覧の 1 行（開始時刻と、改行を空白にした本文）。
+func (s *Session) CaptionLine(i int) string {
+	c := s.Captions[i]
+	return core.FmtTime(c.Start) + "  " + strings.ReplaceAll(c.Text, "\n", " ")
 }

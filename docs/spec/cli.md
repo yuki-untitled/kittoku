@@ -19,6 +19,7 @@
 | `cut FILE -o OUT` | 区間を切り出す |
 | `detect-cm FILE` | CM の候補を検出して表示する（[cm-detect.md](cm-detect.md)） |
 | `convert FILE -o OUT` | MP4 への入れ替え・変換（[convert.md](convert.md)） |
+| `captions FILE` | 字幕を SRT 形式で書き出す（[captions.md](captions.md)） |
 
 ### `cut` の指定
 - `--range 開始-終了`: 区間を指定する。何回でも指定できる。時刻は秒（`125.5`）または 時:分:秒.ミリ秒（`0:02:05.500`）で書ける
@@ -39,7 +40,11 @@
 - `--remux`: 入れ替え（無劣化）。区間はキーフレーム単位になる。MPEG-2 の映像では使えない（終了コード 1）
 - `--codec h264|hevc|av1`（既定 `h264`）、`--quality high|standard|small`（既定 `standard`）、`--720p`: 変換の設定
 - `--range`・`--remove`・`--join`・`--overwrite` は `cut` と同じ。`--range` を書かなければ全体を書き出す。変換の区間はフレーム単位で正確に切れる
-- 字幕・データ放送が失われる場合は、確かめずに警告を標準エラー出力に出して続ける（画面と違い、途中で尋ねられないため）
+- データ放送が失われる場合は、確かめずに警告を標準エラー出力に出して続ける（画面と違い、途中で尋ねられないため）。字幕は MP4 の字幕トラックとして入れる（[captions.md](captions.md#mp4-に字幕を残す)）
+
+### `captions` の指定
+- `kittoku-cli captions <録画> [-o <出力.srt>]`: 録画の字幕を SRT 形式で書き出す。`-o` を書かなければ標準出力に書く（[captions.md](captions.md#コマンドライン)）
+- 字幕が無い録画では、何も書き出さずに、字幕が無い旨を標準エラー出力に出す（終了コード 0）
 
 ### まだ使えないもの
 - `detect-cm` は、CM 検出（[cm-detect.md](cm-detect.md)）を実装するときに加える。それまでは、存在しない指定として扱う（終了コード 2）
@@ -83,3 +88,4 @@
 - なし: 端末でないときは進捗を出さないことを追記した
 - なし: スマートカットを実装したため、`--smart` の時刻の合わせ方と、使えない場合の扱いを追記した
 - なし: MP4 への変換（かんたん設定）を実装したため、`convert` の指定を追記した
+- なし: 字幕を SRT で書き出す `captions` を加え、`convert` で字幕を MP4 に入れるようにした（[captions.md](captions.md)）

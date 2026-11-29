@@ -46,6 +46,17 @@ final class AppModel {
     var posText = ""
     var selText = ""
     var strip: [Int] = []
+    // 字幕（仕様: docs/spec/captions.md）
+    var caption = ""
+    var screen: CaptionScreen?
+    var captionIdx = -1
+    var captionsLoaded = false
+    var captionItems: [CaptionItem] = []
+    var captionQuery = "" {
+        didSet { refreshCaptionList() }
+    }
+    var showCaptions = true
+    var listTab = 0 // 0: 区間, 1: 字幕
 
     // 画面だけの状態
     var selectedSeg: Int?
@@ -69,6 +80,11 @@ final class AppModel {
         let message: String
     }
 
+    struct CaptionItem: Identifiable, Hashable {
+        let id: Int
+        let text: String
+    }
+
     struct StripKey: Hashable {
         let smart: Bool
         let pos: Int
@@ -88,6 +104,7 @@ final class AppModel {
         formats = Self.parseFormats(r?["formats"])
         strings = Bridge.strings()
         showThumbs = !d.bool(forKey: "hideThumbs")
+        showCaptions = !d.bool(forKey: "hideCaptions")
         status = t("status.idle")
     }
 
@@ -143,7 +160,10 @@ final class AppModel {
             if let f = r["result"] as? [String: Any] {
                 self.applyFile(f)
                 if !self.smartReason.isEmpty { self.status = self.smartReason }
+                self.stripSize = (0, 0, 0) // 新しい録画にも、いまの一覧の大きさを伝える
+                if let r = self.stripReq { self.setStripLayout(width: r.0, height: r.1, gap: r.2) }
                 self.goTo(0)
+                self.loadCaptions()
             } else {
                 self.infoText = ""
             }
@@ -174,6 +194,10 @@ final class AppModel {
         posText = s["posText"] as? String ?? ""
         selText = s["selText"] as? String ?? ""
         strip = s["strip"] as? [Int] ?? []
+        caption = s["caption"] as? String ?? ""
+        screen = CaptionScreen(s["screen"])
+        captionIdx = s["captionIdx"] as? Int ?? -1
+        captionsLoaded = s["captionsLoaded"] as? Bool ?? false
         let raw = s["segs"] as? [[String: Any]] ?? []
         segs = raw.enumerated().map { i, g in
             Segment(id: i, a: g["A"] as? Int ?? 0, b: g["B"] as? Int ?? 0,
@@ -293,7 +317,63 @@ final class AppModel {
         }
     }
 
+    /// 映像の表示の縦横比（幅 / 高さ）。プレビューを取得するまでは 16:9 とみなす。
+    var videoAspect: Double {
+        guard let p = preview, p.height > 0 else { return 16.0 / 9 }
+        return Double(p.width) / Double(p.height)
+    }
+
+    private var stripSize: (Double, Double, Double) = (0, 0, 0)
+    private var stripReq: (Double, Double, Double)?
+
+    /// サムネイル一覧の大きさを Go に伝え、並べる数を決め直す。増えた分のサムネイルを取得する。
+    /// 仕様: docs/spec/preview.md#サムネイル一覧
+    func setStripLayout(width: Double, height: Double, gap: Double) {
+        guard width > 0, height > 0 else { return }
+        stripReq = (width, height, gap)
+        guard isOpen else { return }
+        let key = (width.rounded(), height.rounded(), videoAspect)
+        guard key != stripSize else { return }
+        stripSize = key
+        let before = strip.count
+        send(["op": "stripLayout", "w": width, "h": height, "aspect": videoAspect, "gap": gap])
+        if strip.count != before { loadStrip(smart: smart) }
+    }
+
+    func setThumb(_ pos: Int, _ img: CGImage) { thumbs[StripKey(smart: smart, pos: pos)] = img }
+
     func thumb(_ pos: Int) -> CGImage? { thumbs[StripKey(smart: smart, pos: pos)] }
+
+    // MARK: 字幕（仕様: docs/spec/captions.md）
+
+    /// 字幕を読む。読んでいる間も、ほかの操作は止めない。
+    func loadCaptions() {
+        captionItems = []
+        guard let r = try? Bridge.call(["op": "loadCaptions"]), let id = r["job"] as? Int else { return }
+        Task { [weak self] in
+            while true {
+                guard let p = try? Bridge.call(["op": "poll", "id": id]) else { return }
+                if p["done"] as? Bool == true { break }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            guard let self else { return }
+            self.send(["op": "state"])
+            self.refreshCaptionList()
+        }
+    }
+
+    func refreshCaptionList() {
+        guard isOpen, let r = try? Bridge.call(["op": "captionList", "query": captionQuery]) else { return }
+        let items = r["items"] as? [[String: Any]] ?? []
+        captionItems = items.map { CaptionItem(id: $0["i"] as? Int ?? 0, text: $0["text"] as? String ?? "") }
+    }
+
+    func goToCaption(_ i: Int) { if send(["op": "captionGo", "index": i]) { schedulePreview() } }
+
+    func toggleCaptions() {
+        showCaptions.toggle()
+        UserDefaults.standard.set(!showCaptions, forKey: "hideCaptions")
+    }
 
     func toggleThumbs() {
         showThumbs.toggle()

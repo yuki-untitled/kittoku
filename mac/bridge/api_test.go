@@ -58,6 +58,12 @@ func TestBridgeFlow(t *testing.T) {
 	if len(file["keyTimes"].([]any)) < 10 || !strings.Contains(file["info"].(string), "MPEG-2") {
 		t.Fatalf("開いた結果 %v", file)
 	}
+	// 字幕: 合成した録画には無いので、読み終わると空の一覧
+	lc := do(t, `{"op":"loadCaptions"}`)
+	wait(t, lc["job"].(float64))
+	if cl := do(t, `{"op":"captionList","query":""}`); cl["loaded"] != true || len(cl["items"].([]any)) != 0 {
+		t.Errorf("字幕の一覧 %v", cl)
+	}
 	st := do(t, `{"op":"step","d":3}`)
 	if st["cur"] != 3.0 || !strings.Contains(st["posText"].(string), "キーフレーム 4 /") {
 		t.Errorf("→ 3 回のあと %v", st["posText"])
@@ -73,6 +79,10 @@ func TestBridgeFlow(t *testing.T) {
 		t.Errorf("同じ区間をもう一度足せない: %v", r)
 	}
 	do(t, `{"op":"delSeg","index":1}`)
+	// サムネイル一覧: 幅 1900・高さ 90・16:9 なら 11 枚
+	if st := do(t, `{"op":"stripLayout","w":1900,"h":90,"aspect":1.7777,"gap":6}`); len(st["strip"].([]any)) != 11 {
+		t.Errorf("一覧の数 %d", len(st["strip"].([]any)))
+	}
 	pv := do(t, `{"op":"preview","pos":3,"width":320}`)
 	if pv["w"] != 320.0 || pv["rgb"] == nil {
 		t.Errorf("プレビュー %v", pv["w"])

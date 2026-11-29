@@ -52,7 +52,8 @@ var valueFlags = map[string]bool{"-o": true, "--range": true, "--format": true, 
 
 // 各コマンドで使える指定。仕様: docs/spec/cli.md#コマンド
 var allowed = map[string]map[string]bool{
-	"info": {"--keyframes": true, "--json": true, "--lang": true, "--quiet": true},
+	"info":     {"--keyframes": true, "--json": true, "--lang": true, "--quiet": true},
+	"captions": {"-o": true, "--overwrite": true, "--lang": true, "--quiet": true},
 	"convert": {"-o": true, "--range": true, "--remove": true, "--join": true, "--remux": true, "--codec": true,
 		"--quality": true, "--720p": true, "--overwrite": true, "--json": true, "--lang": true, "--quiet": true},
 	"cut": {"-o": true, "--range": true, "--remove": true, "--join": true, "--format": true, "--project": true, "--smart": true,
@@ -151,6 +152,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			err = c.cut()
 		case "convert":
 			err = c.convert()
+		case "captions":
+			err = c.captions()
 		}
 	}
 	switch {
@@ -438,6 +441,53 @@ type cutResult struct {
 	Rebuilt *int   `json:"rebuilt_frames,omitempty"` // スマートカットで作り直した絵の数
 }
 
+// captions: 字幕を SRT 形式で書き出す（-o が無ければ標準出力）。
+// 仕様: docs/spec/cli.md#captions-の指定
+// 仕様: docs/spec/captions.md#コマンドライン
+func (c *cli) captions() error {
+	path, err := c.oneFile()
+	if err != nil {
+		return err
+	}
+	if c.o.output != "" {
+		if sameFile(c.o.output, path) {
+			return i18n.Err("cli.err.same_as_source", c.o.output)
+		}
+		if _, err := os.Stat(c.o.output); err == nil && !c.o.set["--overwrite"] {
+			return i18n.Err("cli.err.exists", c.o.output)
+		}
+	}
+	info, err := c.scan(path)
+	if err != nil {
+		return err
+	}
+	cs, err := core.ReadCaptions(info, c.canceled)
+	if err != nil {
+		return err
+	}
+	if len(cs) == 0 {
+		fmt.Fprintln(c.stderr, i18n.T("captions.none"))
+		return nil
+	}
+	if c.o.output == "" {
+		return core.WriteSRT(c.stdout, cs)
+	}
+	f, err := os.Create(c.o.output)
+	if err != nil {
+		return err
+	}
+	if err := core.WriteSRT(f, cs); err != nil {
+		f.Close()
+		os.Remove(c.o.output)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	c.done(c.o.output)
+	return nil
+}
+
 // outputs は、n 個の区間を書き出すファイル名を決め、書き始める前にすべての出力先を確かめる
 // （途中で止まって一部だけできるのを避ける）。
 func (c *cli) outputs(src string, n int, join bool) ([]string, error) {
@@ -638,10 +688,13 @@ func (c *cli) convert() error {
 		if len(outs) > 1 {
 			rs = ranges[n : n+1]
 		}
-		err := core.Convert(c.ctx, info, rs, out, opt, c.progress("cli.progress.export", n+1, len(outs), filepath.Base(out)))
+		res, err := core.Convert(c.ctx, info, rs, out, opt, c.progress("cli.progress.export", n+1, len(outs), filepath.Base(out)))
 		c.endProgress()
 		if err != nil {
 			return err
+		}
+		if res.Gaiji > 0 { // 仕様: docs/spec/captions.md#mp4-に字幕を残す
+			fmt.Fprintln(c.stderr, i18n.T("cli.warning", i18n.T("msg.captions_gaiji", res.Gaiji)))
 		}
 		var size int64
 		if st, err := os.Stat(out); err == nil {

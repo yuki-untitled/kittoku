@@ -152,3 +152,30 @@ func TestPlanJobs(t *testing.T) {
 		t.Errorf("1 区間 %+v", j)
 	}
 }
+
+func TestSessionCaptions(t *testing.T) {
+	// 仕様: docs/spec/captions.md#受入基準（4・5）
+	s := session(t)
+	s.Captions = []core.Caption{{Start: 1.0, End: 2.4, Text: "ケンティー!?"}, {Start: 3.1, End: 4.0, Text: "いつでも\nベスト"}}
+	if got := s.FilterCaptions("けんてぃー！？"); !slices.Equal(got, []int{0}) {
+		t.Errorf("検索 %v", got)
+	}
+	if got := s.FilterCaptions(""); len(got) != 2 {
+		t.Errorf("空の検索 %v", got)
+	}
+	s.GoToCaption(1)
+	if d := s.PosT(s.Cur) - 3.1; d > 0.26 || d < -0.26 {
+		t.Errorf("字幕 2 へ移った位置 %.3f 秒", s.PosT(s.Cur))
+	}
+	s.GoTo(s.NearestPos(1.5))
+	if s.CaptionIndex() != 0 {
+		t.Errorf("1.5 秒の字幕 %d", s.CaptionIndex())
+	}
+	s.GoTo(s.NearestPos(2.8))
+	if s.CaptionIndex() != -1 {
+		t.Errorf("字幕の無い時刻で %d", s.CaptionIndex())
+	}
+	if l := s.CaptionLine(1); l != "0:00:03.100  いつでも ベスト" {
+		t.Errorf("一覧の行 %q", l)
+	}
+}

@@ -39,6 +39,11 @@ type request struct {
 	Format string  `json:"format,omitempty"`
 	ID     int     `json:"id,omitempty"`
 	Bundle string  `json:"bundle,omitempty"` // .app の中の ffmpeg を探す場所
+	Query  string  `json:"query,omitempty"`
+	W      float64 `json:"w,omitempty"`
+	H      float64 `json:"h,omitempty"`
+	Aspect float64 `json:"aspect,omitempty"`
+	Gap    float64 `json:"gap,omitempty"`
 }
 
 // outFormats は、無劣化の書き出しの形式と、パケットの大きさ（0 は元のまま）・拡張子（"" は元のまま）。
@@ -168,6 +173,14 @@ func (b *bridge) handle(r request) (any, error) {
 		s.SetSmart(r.On)
 	case "preview":
 		return b.preview(r.Pos, r.Width)
+	case "loadCaptions":
+		return b.startCaptions(), nil
+	case "captionList":
+		return b.captionList(r.Query), nil
+	case "captionGo":
+		s.GoToCaption(r.Index)
+	case "stripLayout": // サムネイル一覧の大きさから、並べる数を決める。仕様: docs/spec/preview.md#サムネイル一覧
+		s.Side = editor.StripSide(r.W, r.H, r.Aspect, r.Gap)
 	case "plan":
 		return b.plan(r)
 	case "export":
@@ -306,6 +319,11 @@ func (b *bridge) state() any {
 	for n, g := range s.Segs {
 		segs = append(segs, segOut{g[0], g[1], s.PosT(g[0]), s.PosT(g[1]), s.SegText(n)})
 	}
+	ci, caption := s.CaptionIndex(), ""
+	var screen *core.CaptionScreen // テレビと同じに描くための配置。仕様: docs/spec/captions.md#プレビューに重ねる
+	if ci >= 0 {
+		caption, screen = s.Captions[ci].Text, s.Captions[ci].Screen
+	}
 	strip := s.StripPositions()
 	stripT := make([]float64, len(strip))
 	for i, p := range strip {
@@ -318,8 +336,37 @@ func (b *bridge) state() any {
 		"in": s.In, "out": s.Out, "inT": s.PosT(s.In), "outT": s.PosT(s.Out),
 		"segs": segs, "remove": s.Remove, "smart": s.Smart && s.Frames != nil,
 		"posText": s.PosText(), "selText": s.SelText(),
-		"strip": strip,
+		"strip":   strip,
+		"caption": caption, "captionIdx": ci, "captionsLoaded": s.CaptionsLoaded, "screen": screen,
 	}
+}
+
+// startCaptions は、字幕を読む（ファイルを開いたあと、画面が頼む）。
+// 仕様: docs/spec/captions.md#読み取る字幕
+func (b *bridge) startCaptions() any {
+	id, j, ctx := b.newJob()
+	s := b.s
+	go func() {
+		cs, err := core.ReadCaptions(s.Info, func() bool { return ctx.Err() != nil })
+		b.update(func() {
+			j.done, j.err = true, err
+			if err == nil {
+				s.Captions, s.CaptionsLoaded = cs, true
+			}
+		})
+	}()
+	return map[string]any{"job": id}
+}
+
+// captionList は、query を含む字幕の一覧。
+// 仕様: docs/spec/captions.md#字幕の一覧から移動
+func (b *bridge) captionList(q string) any {
+	s := b.s
+	items := []map[string]any{}
+	for _, i := range s.FilterCaptions(q) {
+		items = append(items, map[string]any{"i": i, "t": s.Captions[i].Start, "text": s.CaptionLine(i)})
+	}
+	return map[string]any{"items": items, "loaded": s.CaptionsLoaded}
 }
 
 // preview は、位置 pos の静止画を、幅 width の RGB（base64）で返す。
