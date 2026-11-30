@@ -7,6 +7,37 @@ import SwiftUI
 enum Snapshot {
     /// 開発用: KITTOKU_PLAYCHECK="録画|開始の秒|再生する秒|出力.png" で、再生してから止め、
     /// そのときの絵（字幕を含む）を PNG に書き、再生の時計・止めた位置・経過時間を標準出力に書いて終了する（playback.md の確認の補助）。
+    /// 開発用: KITTOKU_PROJCHECK="録画|保存先.ktk" で、区間を足して保存し、開き直した結果を出して終える。
+    /// 仕様: docs/spec/project-file.md#受入基準
+    static func projectCheckIfRequested(_ m: AppModel) {
+        guard let spec = ProcessInfo.processInfo.environment["KITTOKU_PROJCHECK"] else { return }
+        let parts = spec.components(separatedBy: "|")
+        guard parts.count == 2 else { exit(2) }
+        let title = { NSApp.windows.first { $0.identifier?.rawValue.contains("main") ?? false }?.title ?? "" }
+        m.open(URL(fileURLWithPath: parts[0]))
+        Task {
+            while !m.isOpen || m.busy { try? await Task.sleep(for: .milliseconds(100)) }
+            for (a, b) in [(10, 20), (40, 60), (100, 130)] {
+                m.goTo(a); m.setIn(); m.goTo(b); m.setOut(); m.addSeg()
+            }
+            m.format = "mp4"
+            m.codec = "hevc"
+            print("after edit: dirty=\(m.dirty) title=\(title())")
+            m.projPath = parts[1]
+            m.saveProject(as: false)
+            print("after save: dirty=\(m.dirty) title=\(title())")
+            m.format = "same"
+            m.codec = "h264"
+            m.clearSegs()
+            m.dirty = false
+            m.openProject(URL(fileURLWithPath: parts[1]))
+            try? await Task.sleep(for: .milliseconds(300))
+            while m.busy || m.projPath == nil { try? await Task.sleep(for: .milliseconds(100)) }
+            print("reopened: segs=\(m.segs.count) format=\(m.format) codec=\(m.codec) dirty=\(m.dirty) title=\(title())")
+            exit(0)
+        }
+    }
+
     static func playCheckIfRequested(_ m: AppModel) {
         guard let spec = ProcessInfo.processInfo.environment["KITTOKU_PLAYCHECK"] else { return }
         let parts = spec.components(separatedBy: "|")

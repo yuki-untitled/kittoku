@@ -59,8 +59,16 @@ final class AppModel {
 
     // 画面だけの状態
     var selectedSeg: Int?
-    var join = false
-    var format = "same"
+    // 出力の設定。変えたら、プロジェクトの未保存の変更にする（仕様: docs/spec/project-file.md#未保存の変更）
+    var join = false { didSet { if join != oldValue { markDirty() } } }
+    var format = "same" { didSet { if format != oldValue { markDirty() } } }
+    // MP4 に変換するときの、かんたん設定。仕様: docs/spec/convert.md#かんたん設定既定の画面
+    var codec = "h264" { didSet { if codec != oldValue { markDirty() } } }
+    var quality = "standard" { didSet { if quality != oldValue { markDirty() } } }
+    var hd720 = false { didSet { if hd720 != oldValue { markDirty() } } }
+    // プロジェクト（仕様: docs/spec/project-file.md）
+    var projPath: String?
+    var dirty = false
     var busy = false
     var progress = 0.0
     var status = ""
@@ -138,16 +146,19 @@ final class AppModel {
     // MARK: 開く
 
     func chooseFile() {
-        guard !busy else { return }
+        guard !busy, confirmDiscard() else { return }
         let p = NSOpenPanel()
         p.title = t("dlg.open_ts")
         p.allowsMultipleSelection = false
         if p.runModal() == .OK, let u = p.url { open(u) }
     }
 
-    /// 録画を開く（解析は Go の仕事として進め、終わったら表示を作り直す）。仕様: docs/spec/gui.md#ファイルを開く
-    func open(_ url: URL) {
+    /// 録画を開く（解析は Go の仕事として進め、終わったら表示を作り直す）。開き終わったら then を呼ぶ。
+    /// 仕様: docs/spec/gui.md#ファイルを開く
+    func open(_ url: URL, then: (() -> Void)? = nil) {
         guard !busy else { return }
+        projPath = nil
+        dirty = false
         stopPlayback()
         path = nil
         keyTimes = []
@@ -164,6 +175,9 @@ final class AppModel {
                 if let r = self.stripReq { self.setStripLayout(width: r.0, height: r.1, gap: r.2) }
                 self.goTo(0)
                 self.loadCaptions()
+                self.dirty = false
+                self.updateTitle()
+                then?()
             } else {
                 self.infoText = ""
             }
@@ -178,10 +192,9 @@ final class AppModel {
         infoText = f["info"] as? String ?? ""
         smartReason = f["smartReason"] as? String ?? ""
         if let s = f["state"] as? [String: Any] { applyState(s) }
-        NSApp.mainWindow?.title = path.map { ($0 as NSString).lastPathComponent + " - kittoku" } ?? "kittoku"
     }
 
-    private func applyState(_ s: [String: Any]) {
+    func applyState(_ s: [String: Any]) {
         cur = s["cur"] as? Int ?? 0
         end = s["end"] as? Int ?? 0
         inB = s["in"] as? Int ?? 0
@@ -233,11 +246,11 @@ final class AppModel {
 
     func setIn() { send(["op": "setIn"]) }
     func setOut() { send(["op": "setOut"]) }
-    func addSeg() { send(["op": "addSeg"]) }
+    func addSeg() { if send(["op": "addSeg"]) { markDirty() } }
     func delSeg() {
-        if let i = selectedSeg { send(["op": "delSeg", "index": i]) }
+        if let i = selectedSeg, send(["op": "delSeg", "index": i]) { markDirty() }
     }
-    func clearSegs() { send(["op": "clearSegs"]) }
+    func clearSegs() { if send(["op": "clearSegs"]) { markDirty() } }
 
     /// 「残す区間」「消す区間」を切り替える。区間があれば、反転するか消すかを尋ねる。
     /// 書き出し方は、モードの既定（消す区間は結合、残す区間は別ファイル）に選び直す。
@@ -260,6 +273,7 @@ final class AppModel {
         }
         if send(["op": "setMode", "remove": toRemove, "invert": invert]) {
             join = toRemove
+            markDirty()
         }
     }
 
@@ -524,6 +538,8 @@ final class AppModel {
     /// マウスがサムネイル一覧かタイムラインの上にあるか（ホイール・横スワイプで位置を動かす）。
     @ObservationIgnored var scrollHover = false
     @ObservationIgnored private var scrollAcc = 0.0
+    @ObservationIgnored private var scrollAxis: Bool? // トラックパッドの 1 回のジェスチャーの向き（true: 横）
+    @ObservationIgnored private var scrollProbe = (0.0, 0.0) // 向きを決めるまでにためた縦横の量
     @ObservationIgnored private var scrollMonitor: Any?
 
     /// サムネイル一覧・タイムラインの上でのホイールと、トラックパッドの横スワイプを受け取る。
@@ -531,28 +547,68 @@ final class AppModel {
         guard scrollMonitor == nil else { return }
         scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] e in
             guard let self, self.scrollHover, self.isOpen else { return e }
-            self.onScroll(e)
-            return nil
+            return self.onScroll(e) ? nil : e
         }
     }
 
-    /// スクロールの量をためて、一定の量ごとに ← / → と同じだけ動く。
+    /// スクロールの量をためて、一定の量ごとに ← / → と同じだけ動く（受け取ったら true）。
     /// 内容が左（上）へ動く向き（左へスワイプ・ホイールを下へ）で、後ろへ進む。
-    private func onScroll(_ e: NSEvent) {
-        if !e.momentumPhase.isEmpty { return } // 指を離したあとの慣性では動かさない
-        if e.phase == .began { scrollAcc = 0 }
-        let d = abs(e.scrollingDeltaX) > abs(e.scrollingDeltaY) ? e.scrollingDeltaX : e.scrollingDeltaY
+    /// トラックパッドは、ジェスチャーの始めに縦か横かを決め、横のときだけ動かす（斜めの動きで縦と横が混ざらないように）。
+    private func onScroll(_ e: NSEvent) -> Bool {
         let unit = 24.0 // トラックパッドで 1 つ動く量（ポイント）。ホイールは 1 目盛りで 1 つ
-        scrollAcc += e.hasPreciseScrollingDeltas ? Double(d) : Double(d) * unit
+        var d: Double
+        if e.hasPreciseScrollingDeltas { // トラックパッド・Magic Mouse
+            if e.phase == .began || e.phase == .mayBegin {
+                scrollAcc = 0
+                scrollAxis = nil
+                scrollProbe = (0, 0)
+            }
+            if !e.momentumPhase.isEmpty { return scrollAxis == true } // 指を離したあとの慣性では動かさない
+            if scrollAxis == nil {
+                scrollProbe.0 += abs(e.scrollingDeltaX)
+                scrollProbe.1 += abs(e.scrollingDeltaY)
+                guard max(scrollProbe.0, scrollProbe.1) >= 4 else { return true } // 向きが決まるまで待つ
+                scrollAxis = scrollProbe.0 >= scrollProbe.1
+            }
+            guard scrollAxis == true else { return false } // 縦のジェスチャーでは動かさない
+            d = Double(e.scrollingDeltaX)
+        } else { // マウスのホイール（1 目盛りずつ）。傾けた横のホイールも同じに扱う
+            d = Double(abs(e.scrollingDeltaY) >= abs(e.scrollingDeltaX) ? e.scrollingDeltaY : e.scrollingDeltaX) * unit
+        }
+        scrollAcc += d
         var n = 0
         while scrollAcc <= -unit { scrollAcc += unit; n += 1 }
         while scrollAcc >= unit { scrollAcc -= unit; n -= 1 }
         if n != 0 { step(n) }
+        return true
+    }
+
+    /// 出力形式を選ぶ。MP4 を使えないとき（ffmpeg が無い・入れ替えできない映像・スマートカットがオン）は、
+    /// 理由を出して、使える形式に切り替える。
+    /// 仕様: docs/spec/convert.md#mp4-に入れ替え再エンコードなし
+    func setFormat(_ id: String) {
+        format = id
+        checkFormat()
+    }
+
+    /// いまの出力形式を使えるかを確かめ、使えなければ理由を出して切り替える（使えれば true）。
+    @discardableResult
+    private func checkFormat() -> Bool {
+        guard let r = try? Bridge.call(["op": "formatCheck", "format": format]), let reason = r["reason"] as? String else { return true }
+        alert = AlertInfo(message: reason)
+        if let to = r["switchTo"] as? String { format = to }
+        return false
+    }
+
+    /// 書き出しの要求（出力形式・保存先・別ファイル / 結合と、MP4 のかんたん設定）。
+    private func exportRequest(_ op: String, out: String) -> [String: Any] {
+        ["op": op, "format": format, "out": out, "join": join, "codec": codec, "quality": quality, "hd720": hd720]
     }
 
     func export() {
         guard isOpen, !busy else { return }
         stopPlayback()
+        guard checkFormat() else { return }
         let plan: [String: Any]
         do {
             plan = try Bridge.call(["op": "plan", "format": format])
@@ -579,7 +635,27 @@ final class AppModel {
             alert = AlertInfo(message: error.localizedDescription)
             return
         }
-        startJob(["op": "export", "format": format, "out": out, "join": join]) { [weak self] r in
+        // MP4: 目安の大きさと処理時間（と、失われるものの警告）を確かめてから書き出す。仕様: docs/spec/convert.md#使い方
+        if format == "mp4" || format == "mp4-remux" {
+            startJob(exportRequest("estimate", out: out)) { [weak self] r in
+                guard let self, let res = r["result"] as? [String: Any], let msg = res["message"] as? String else { return }
+                let a = NSAlert()
+                a.messageText = msg
+                a.addButton(withTitle: self.t("btn.export"))
+                a.addButton(withTitle: self.t("mac.cancel"))
+                guard a.runModal() == .alertFirstButtonReturn else {
+                    self.status = self.t("status.idle")
+                    return
+                }
+                self.runExport(out)
+            }
+            return
+        }
+        runExport(out)
+    }
+
+    private func runExport(_ out: String) {
+        startJob(exportRequest("export", out: out)) { [weak self] r in
             guard let self else { return }
             if let res = r["result"] as? [String: Any] {
                 let outs = res["outs"] as? [String] ?? []
@@ -610,7 +686,7 @@ final class AppModel {
     // MARK: 仕事（時間のかかる処理）
 
     /// Go の仕事を始め、終わるまで進み具合を問い合わせる。終わったら done を呼ぶ（失敗なら警告も出す）。
-    private func startJob(_ req: [String: Any], started: [String: Any]? = nil, done: @escaping ([String: Any]) -> Void) {
+    func startJob(_ req: [String: Any], started: [String: Any]? = nil, done: @escaping ([String: Any]) -> Void) {
         let first: [String: Any]
         do {
             first = try started ?? Bridge.call(req)

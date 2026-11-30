@@ -378,8 +378,9 @@ type App struct {
 	// 再生。仕様: docs/spec/playback.md
 	play               *player
 	playT              float64
-	playStripC         int // 再生中の、サムネイル一覧の中心の位置
-	wheelAcc           int // ためたホイールの量（120 で 1 つ動く）
+	playStripC         int       // 再生中の、サムネイル一覧の中心の位置
+	wheelAcc           int       // ためたホイールの量（120 で 1 つ動く）
+	lastHWheel         time.Time // 最後に横のスクロールが届いた時刻
 	iconFont, markFont uintptr
 	tips               uintptr
 	capFonts           map[[2]int]uintptr // 字幕の書体（高さ・幅ごと）

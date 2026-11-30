@@ -16,15 +16,26 @@ struct KittokuApp: App {
                 .onAppear {
                     delegate.model = model
                     KeyHandler.install(model)
+                    CloseGuard.install(model)
                     delegate.openPending()
                     Snapshot.runIfRequested(model)
                     Snapshot.playCheckIfRequested(model)
+                    Snapshot.projectCheckIfRequested(model)
                 }
         }
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button(model.t("menu.open").components(separatedBy: "\t")[0]) { model.chooseFile() }
+                Button(menuLabel("menu.open")) { model.chooseFile() }
                     .keyboardShortcut("o")
+                Button(menuLabel("menu.open_project")) { model.chooseProject() }
+                    .keyboardShortcut("o", modifiers: [.command, .shift])
+            }
+            // プロジェクトの保存。仕様: docs/spec/project-file.md#保存
+            CommandGroup(replacing: .saveItem) {
+                Button(menuLabel("menu.save")) { model.saveProject(as: false) }
+                    .keyboardShortcut("s").disabled(!model.isOpen || model.busy)
+                Button(menuLabel("menu.save_as")) { model.saveProject(as: true) }
+                    .keyboardShortcut("s", modifiers: [.command, .shift]).disabled(!model.isOpen || model.busy)
             }
             CommandGroup(after: .sidebar) {
                 Button(model.t("menu.player")) { model.openExternalPlayer() }.disabled(!model.isOpen)
@@ -38,6 +49,46 @@ struct KittokuApp: App {
         Settings {
             SettingsView().environment(model)
         }
+    }
+
+    /// メニューの文言から、Windows 用のキーの書き添え（\tCtrl+S）とアクセスキー（&）を除く。
+    private func menuLabel(_ key: String) -> String {
+        model.t(key).components(separatedBy: "\t")[0].replacingOccurrences(of: "&", with: "")
+    }
+}
+
+/// ウィンドウを閉じる前に、未保存の変更を確かめる（閉じるボタン・⌘W）。
+/// SwiftUI のウィンドウの delegate を包み、windowShouldClose だけを受け持って、ほかは元の delegate に渡す。
+/// 仕様: docs/spec/project-file.md#未保存の変更
+@MainActor
+final class CloseGuard: NSObject, NSWindowDelegate {
+    private static var guards: [CloseGuard] = []
+    private weak var inner: NSWindowDelegate?
+    private weak var model: AppModel?
+
+    static func install(_ m: AppModel) {
+        DispatchQueue.main.async { // ウィンドウができてから
+            for w in NSApp.windows where w.identifier?.rawValue.contains("main") ?? false && !(w.delegate is CloseGuard) {
+                let g = CloseGuard()
+                g.inner = w.delegate
+                g.model = m
+                w.delegate = g
+                guards.append(g)
+            }
+        }
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard model?.confirmDiscard() ?? true else { return false }
+        return inner?.windowShouldClose?(sender) ?? true
+    }
+
+    override func responds(to sel: Selector!) -> Bool {
+        super.responds(to: sel) || (inner?.responds(to: sel) ?? false)
+    }
+
+    override func forwardingTarget(for sel: Selector!) -> Any? {
+        inner?.responds(to: sel) ?? false ? inner : super.forwardingTarget(for: sel)
     }
 }
 
@@ -72,14 +123,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func openPending() {
         guard let m = model, let u = pending.first else { return }
         pending = []
-        m.open(u)
+        m.openAny(u)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
+    /// 未保存の変更があれば保存するかを尋ねる（仕様: docs/spec/project-file.md#未保存の変更）。
     /// 書き出し中に終了するときは、中止して途中のファイルを消してから終える。仕様: docs/spec/gui.md#ウィンドウを閉じる
     @MainActor
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard model?.confirmDiscard() ?? true else { return .terminateCancel }
         model?.cancelAndWait()
         return .terminateNow
     }
@@ -93,18 +146,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 enum KeyHandler {
     private static var monitor: Any?
 
-    private static var wheel: Any?
-
     static func install(_ m: AppModel) {
         guard monitor == nil else { return }
-        // マウスホイールで 1 つずつ動く（区間リストなど、スクロールする欄の上ではその欄をスクロールする）
-        wheel = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { e in
-            guard m.isOpen, let v = e.window?.contentView?.hitTest(e.locationInWindow), v.enclosingScrollView == nil else { return e }
-            let d = e.scrollingDeltaY
-            if abs(d) < 0.5 || e.momentumPhase != [] { return nil }
-            m.step(d > 0 ? -1 : 1)
-            return nil
-        }
+        // ホイール・横スワイプは、サムネイル一覧とタイムラインの上だけで受ける（AppModel.installScrollMonitor）
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
             // 文字を入力している欄（保存ダイアログなど）には渡す
             if let r = e.window?.firstResponder, r is NSTextView { return e }

@@ -102,6 +102,28 @@ func TestBridgeFlow(t *testing.T) {
 	if r := wait(t, ex["job"].(float64)); r["error"] != nil {
 		t.Fatalf("書き出し %v", r)
 	}
+	// MP4: MPEG-2 は入れ替えできず、変換へ切り替える。目安を出してから変換する。仕様: docs/spec/convert.md
+	if fc := do(t, `{"op":"formatCheck","format":"mp4-remux"}`); fc["switchTo"] != "mp4" || fc["reason"] == nil {
+		t.Errorf("MPEG-2 の入れ替え %v", fc)
+	}
+	if fc := do(t, `{"op":"formatCheck","format":"mp4"}`); fc["reason"] != nil {
+		t.Errorf("変換を選べない %v", fc)
+	}
+	mp4 := filepath.Join(dir, "out.mp4")
+	conv := `"format":"mp4","codec":"h264","quality":"standard","out":` + quote(mp4)
+	es := wait(t, do(t, `{"op":"estimate",`+conv+`}`)["job"].(float64))
+	if r, _ := es["result"].(map[string]any); r == nil || r["bytes"].(float64) <= 0 || !strings.Contains(r["message"].(string), "書き出しますか") {
+		t.Fatalf("目安 %v", es)
+	}
+	if r := wait(t, do(t, `{"op":"export",`+conv+`}`)["job"].(float64)); r["error"] != nil {
+		t.Fatalf("MP4 への変換 %v", r)
+	}
+	if out, _ := exec.Command(ff, "-hide_banner", "-i", mp4).CombinedOutput(); !strings.Contains(string(out), "h264") {
+		t.Errorf("変換の出力が H.264 でない: %s", out)
+	}
+	if r := do(t, `{"op":"export","format":"mp4-remux","out":`+quote(filepath.Join(dir, "remux.mp4"))+`}`); r["error"] == nil {
+		t.Errorf("MPEG-2 の入れ替えが始まった %v", r)
+	}
 	// スマートカット: フレームを読んでからオンにする
 	sm := do(t, `{"op":"smart","on":true}`)
 	if id, ok := sm["job"].(float64); ok {
@@ -114,6 +136,42 @@ func TestBridgeFlow(t *testing.T) {
 	ex = do(t, `{"op":"export","format":"same","out":`+quote(filepath.Join(dir, "smart.ts"))+`}`)
 	if r := wait(t, ex["job"].(float64)); r["error"] != nil {
 		t.Fatalf("スマートカットの書き出し %v", r)
+	}
+	// プロジェクト: スマートカットの区間と出力の設定を保存し、開き直して戻す。仕様: docs/spec/project-file.md#受入基準
+	do(t, `{"op":"setIn"}`)
+	do(t, `{"op":"goTo","pos":40}`)
+	do(t, `{"op":"setOut"}`)
+	do(t, `{"op":"addSeg"}`)
+	before := do(t, `{"op":"state"}`)["segs"].([]any)
+	proj := filepath.Join(dir, "p.ktk")
+	if r := do(t, `{"op":"saveProject","path":`+quote(proj)+`,"format":"mp4","join":true,"codec":"av1","quality":"small","hd720":true}`); r["error"] != nil {
+		t.Fatalf("保存 %v", r)
+	}
+	lp := do(t, `{"op":"loadProject","path":`+quote(proj)+`}`)
+	if lp["source"] != src {
+		t.Fatalf("元ファイルを探した結果 %v", lp)
+	}
+	if r := do(t, `{"op":"checkSource","path":`+quote(src)+`}`); r["warning"] != nil || r["error"] != nil {
+		t.Errorf("照合 %v", r)
+	}
+	wait(t, do(t, `{"op":"open","path":`+quote(src)+`}`)["job"].(float64))
+	ap := do(t, `{"op":"applyProject"}`)
+	if id, ok := ap["job"].(float64); ok { // フレームの一覧を読んでから戻す
+		wait(t, id)
+		ap = do(t, `{"op":"applyProject"}`)
+	}
+	st, po := ap["state"].(map[string]any), ap["output"].(map[string]any)
+	if st["smart"] != true || len(st["segs"].([]any)) != len(before) {
+		t.Errorf("戻した区間 %v（保存前 %d 個）", st["segs"], len(before))
+	}
+	if po["format"] != "mp4" || po["join"] != true || po["codec"] != "av1" || po["quality"] != "small" || po["hd720"] != true {
+		t.Errorf("戻した出力の設定 %v", po)
+	}
+	// 別の録画を元ファイルに選ぶと、警告が出る
+	other := filepath.Join(dir, "smart.ts")
+	do(t, `{"op":"loadProject","path":`+quote(proj)+`}`)
+	if r := do(t, `{"op":"checkSource","path":`+quote(other)+`}`); r["warning"] == nil {
+		t.Errorf("別のファイルで警告が出ない %v", r)
 	}
 }
 

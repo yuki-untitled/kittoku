@@ -44,6 +44,10 @@ type request struct {
 	H      float64 `json:"h,omitempty"`
 	Aspect float64 `json:"aspect,omitempty"`
 	Gap    float64 `json:"gap,omitempty"`
+	// MP4 に変換するときの、かんたん設定。仕様: docs/spec/convert.md#かんたん設定既定の画面
+	Codec   string `json:"codec,omitempty"`
+	Quality string `json:"quality,omitempty"`
+	HD720   bool   `json:"hd720,omitempty"`
 }
 
 // outFormats は、無劣化の書き出しの形式と、パケットの大きさ（0 は元のまま）・拡張子（"" は元のまま）。
@@ -56,6 +60,8 @@ var outFormats = []struct {
 	{"ts", "fmt.ts", ".ts", 188},
 	{"m2ts", "fmt.m2ts", ".m2ts", 192},
 	{"mts", "fmt.mts", ".mts", 192},
+	{"mp4-remux", "fmt.mp4_remux", ".mp4", 0}, // 仕様: docs/spec/convert.md#使い方
+	{"mp4", "fmt.mp4", ".mp4", 0},
 }
 
 type job struct {
@@ -71,6 +77,7 @@ type bridge struct {
 	mu     sync.Mutex
 	ffmpeg string
 	s      *editor.Session
+	proj   *core.Project // 読み込み中のプロジェクト（loadProject から applyProject まで）
 	jobs   map[int]*job
 	nextID int
 }
@@ -199,7 +206,22 @@ func (b *bridge) handle(r request) (any, error) {
 	case "plan":
 		return b.plan(r)
 	case "export":
+		if editor.IsMP4(r.Format) {
+			return b.startConvert(r)
+		}
 		return b.startExport(r)
+	case "loadProject":
+		return b.loadProject(r.Path)
+	case "checkSource":
+		return b.checkSource(r.Path)
+	case "saveProject":
+		return b.saveProject(r)
+	case "applyProject":
+		return b.applyProject()
+	case "formatCheck":
+		return b.formatCheck(r), nil
+	case "estimate":
+		return b.startEstimate(r)
 	default:
 		return nil, fmt.Errorf("unknown op %q", r.Op)
 	}

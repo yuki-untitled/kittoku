@@ -11,14 +11,15 @@ import (
 
 	"github.com/yuki-untitled/kittoku/core"
 	"github.com/yuki-untitled/kittoku/i18n"
+	"github.com/yuki-untitled/kittoku/internal/editor"
 )
 
 var (
-	convCodecs  = []string{"h264", "hevc", "av1"}
-	convQuality = []string{"high", "standard", "small"}
+	convCodecs  = editor.ConvCodecs
+	convQuality = editor.ConvQualities
 )
 
-func isMP4(id string) bool { return id == "mp4" || id == "mp4-remux" }
+func isMP4(id string) bool { return editor.IsMP4(id) }
 
 func (a *App) createConvertControls() {
 	a.lblConv = a.mk("STATIC", "", ssLeft|ssNoPrefix, 0)
@@ -173,7 +174,7 @@ func (a *App) exportMP4(jobs []convJob, finish func(outs []string, err error)) {
 				return
 			}
 			// 書き出す前に、目安と、失われるものを確かめる。仕様: docs/spec/convert.md#失われるものの事前の警告
-			msg := i18n.T("msg.convert_confirm", core.FmtSize(est.Bytes), fmtDuration(est.Elapsed))
+			msg := i18n.T("msg.convert_confirm", core.FmtSize(est.Bytes), editor.FmtDuration(est.Elapsed))
 			if si.LosesData() {
 				msg = i18n.T("msg.loses_data") + "\n\n" + msg
 			}
@@ -204,7 +205,7 @@ func (a *App) runConvert(ctx context.Context, cancel func(), info *core.TSInfo, 
 				total := (float64(nn) + p) / float64(len(jobs))
 				eta := ""
 				if total > 0.02 {
-					eta = fmtDuration(time.Duration(float64(time.Since(start)) * (1 - total) / total))
+					eta = editor.FmtDuration(time.Duration(float64(time.Since(start)) * (1 - total) / total))
 				}
 				a.post(func() {
 					a.setProgress(total)
@@ -228,14 +229,6 @@ func (a *App) runConvert(ctx context.Context, cancel func(), info *core.TSInfo, 
 			msgBox(a.hwnd, i18n.T("msg.captions_gaiji", gaiji), mbIconInfo)
 		}
 	})
-}
-
-// fmtDuration は、「約 3 分」「約 40 秒」のような、おおよその長さ。
-func fmtDuration(d time.Duration) string {
-	if d >= time.Minute {
-		return i18n.T("dur.min", int(d.Minutes()+0.5))
-	}
-	return i18n.T("dur.sec", max(1, int(d.Seconds()+0.5)))
 }
 
 // timeRanges は、位置の番号の組を、時刻の区間に直す。

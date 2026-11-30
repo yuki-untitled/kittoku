@@ -267,8 +267,15 @@ func (a *App) toggleThumbs() {
 // onWheel は、サムネイル一覧・タイムラインの上でのホイール（縦）と、横のスクロール（ホイールの傾け・
 // タッチパッドの横スワイプ）で、← / → と同じだけ動く。量をためて、1 目盛り（120）ごとに 1 つ動く
 // （タッチパッドは少しずつ届くため）。後ろへ進むのは、ホイールを下へ回したとき・右へスクロールしたとき。
+// タッチパッドでは横の動きだけを使う（斜めに動かしたときに縦と横が混ざらないように）。縦の量が 1 目盛りに
+// 満たないもの（タッチパッドの縦の動き）と、横の動きの直後の縦の動きは使わない。
 // 仕様: docs/spec/gui.md#位置の移動すべてキーフレーム単位
 func (a *App) onWheel(horiz bool, delta int, lp uintptr) {
+	if horiz {
+		a.lastHWheel = time.Now()
+	} else if delta%120 != 0 || time.Since(a.lastHWheel) < 300*time.Millisecond {
+		return
+	}
 	pt := POINT{int32(int16(lp & 0xFFFF)), int32(int16((lp >> 16) & 0xFFFF))} // 画面の座標
 	call(pScreenToClient, a.hwnd, uintptr(unsafe.Pointer(&pt)))
 	in := func(r RECT) bool { return pt.X >= r.Left && pt.X < r.Right && pt.Y >= r.Top && pt.Y < r.Bottom }
