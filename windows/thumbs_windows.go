@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"math"
 	"sort"
 	"time"
 	"unsafe"
@@ -28,46 +29,27 @@ func (a *App) stripPositions() []int {
 	if !a.need() {
 		return editor.ThumbStrip(0, 0, a.stripSide(), nil, nil)
 	}
-	prev, next := a.stripNav()
-	return editor.ThumbStrip(a.stripCenter(), a.posCount()-1, a.stripSide(), prev, next)
-}
-
-// stripNav は、一覧の前後のキーフレームをたどる関数（空なら -1）。
-func (a *App) stripNav() (prev, next func(int) int) {
-	prev = func(i int) int { return i - 1 } // キーフレームの境界の番号は、そのままキーフレームの順
-	next = func(i int) int { return i + 1 }
-	if a.smart && a.fr != nil {
-		prev = func(i int) int {
-			if i <= 0 {
-				return -1
-			}
-			if k := a.fr.KeyAtOrBefore(i - 1); a.fr.IsKey(k) {
-				return k
-			}
-			return -1
-		}
-		next = func(i int) int { return a.fr.KeyAtOrAfter(i + 1) }
+	a.s.Side = a.stripSide()
+	if a.play != nil {
+		return a.s.PlayStrip(a.playT).Pos
 	}
-	return prev, next
+	return a.s.StripPositions()
 }
 
 // playSlide は、再生中の一覧を滑らかに流すための情報（右から入ってくる 1 枚と、ずらす量）。
 // 仕様: docs/spec/playback.md#再生と停止
 func (a *App) playSlide() editor.Slide {
-	prev, next := a.stripNav()
-	return editor.SlideStrip(a.stripCenter(), a.posCount()-1, a.stripSide(), prev, next, a.posT)
+	a.s.Side = a.stripSide()
+	return a.s.PlayStrip(a.playT)
 }
 
 // stripCenter は、一覧の中心の位置（再生中は、再生している時刻の直前のキーフレーム）。
 func (a *App) stripCenter() int {
 	if a.play == nil {
-		return a.cur
+		return a.s.Cur
 	}
-	c := editor.PosAtOrBefore(a.posCount(), a.posT, a.playT)
-	if a.smart && a.fr != nil {
-		c = a.fr.KeyAtOrBefore(c)
-	}
-	return c
+	sl := a.playSlide()
+	return sl.Pos[len(sl.Pos)/2]
 }
 
 // videoAspect は、映像の表示の縦横比（幅 / 高さ）。プレビューを取得するまでは 16:9 とみなす。
@@ -86,19 +68,8 @@ func (a *App) stripSide() int {
 
 // frameArgs は、位置 i の静止画を取り出す ffmpeg の引数を作る関数。
 func (a *App) frameArgs(i int) func(path string, wd int) []string {
-	if a.smart && a.fr != nil {
-		d := min(i, a.fr.Len()-1) // 末尾では最後のフレーム
-		pts, t := a.fr.Disp[d].PTS%(1<<33), a.fr.Time(d)
-		return func(path string, wd int) []string { return editor.PreviewFrameArgs(path, t, pts, wd) }
-	}
-	t := a.bounds[i].T
-	if i == len(a.bounds)-1 {
-		t -= 0.2 // 末尾では最後のフレームのあたり
-	} else {
-		t += 0.05
-	}
-	t = max(t, 0)
-	return func(path string, wd int) []string { return editor.PreviewArgs(path, t, wd) }
+	s := a.s
+	return func(_ string, wd int) []string { return s.FrameArgs(i, wd) } // Mac 版と同じ取り出し方（editor）
 }
 
 // grab は、ffmpeg で静止画を 1 枚取り出す（失敗したら nil）。
@@ -142,15 +113,15 @@ func (a *App) startStrip() {
 	}
 	for _, i := range order {
 		p := ps[i]
-		k := stripKey{a.smart, p}
+		k := stripKey{a.smartOn(), p}
 		if _, ok := a.stripImgs[k]; p >= 0 && !ok {
-			jobs = append(jobs, job{k, a.frameArgs(p)(a.info.Path, wd)})
+			jobs = append(jobs, job{k, a.frameArgs(p)(a.s.Info.Path, wd)})
 		}
 	}
 	if len(jobs) == 0 {
 		return
 	}
-	path, ff := a.info.Path, a.ffmpeg
+	path, ff := a.s.Info.Path, a.ffmpeg
 	go func() {
 		for _, j := range jobs {
 			cont := make(chan bool, 1)
@@ -160,7 +131,7 @@ func (a *App) startStrip() {
 			}
 			img := grab(ff, path, j.args)
 			a.post(func() {
-				if a.info != nil && a.info.Path == path {
+				if a.s != nil && a.s.Info.Path == path {
 					a.stripImgs[j.key] = img // 失敗した位置も nil で覚え、取り直さない
 					call(pInvalidateRect, a.hwnd, uintptr(unsafe.Pointer(&a.rcStrip)), 0)
 				}
@@ -180,6 +151,8 @@ func (a *App) stripCell(k int) RECT {
 	x := int(r.Left) + (int(r.Right-r.Left)-total)/2 + k*(cw+gap)
 	if a.play != nil {
 		x -= int(a.playSlide().Frac(a.playT) * float64(cw+gap))
+	} else {
+		x += int((a.stripShift + a.scrollPartial) * float64(cw+gap)) // 位置を動かしたとき・スワイプ中
 	}
 	return RECT{int32(x), r.Top, int32(x + cw), r.Bottom}
 }
@@ -188,7 +161,7 @@ func (a *App) drawStrip(dc uintptr) {
 	if !a.showThumbs || a.rcStrip.Bottom <= a.rcStrip.Top {
 		return
 	}
-	if a.info != nil && a.ffmpeg == "" {
+	if a.s != nil && a.ffmpeg == "" {
 		call(pSelectObject, dc, a.font)
 		call(pSetTextColor, dc, rgb(90, 90, 90))
 		drawText(dc, i18n.T("preview.no_ffmpeg"), a.rcStrip, dtCenter|dtVCenter|dtSingleLine|dtEndEllipsis|dtNoPrefix)
@@ -196,13 +169,14 @@ func (a *App) drawStrip(dc uintptr) {
 	}
 	side := a.stripSide()
 	ps := a.stripPositions()
-	if a.play != nil { // 再生中は、右から入ってくる 1 枚を足し、一覧の外にはみ出した分は描かない
+	if a.play != nil { // 再生中は、右から入ってくる 1 枚を足す
 		ps = append(ps, a.playSlide().After)
-		call(pSaveDC, dc)
-		defer call(pRestoreDC, dc, ^uintptr(0)) // -1: 直前に保存した状態
-		r := a.rcStrip
-		call(pIntersectClipRect, dc, uintptr(r.Left), uintptr(r.Top), uintptr(r.Right), uintptr(r.Bottom))
 	}
+	// 流している間に、一覧の外にはみ出した分は描かない
+	call(pSaveDC, dc)
+	defer call(pRestoreDC, dc, ^uintptr(0)) // -1: 直前に保存した状態
+	r := a.rcStrip
+	call(pIntersectClipRect, dc, uintptr(r.Left), uintptr(r.Top), uintptr(r.Right), uintptr(r.Bottom))
 	for k, p := range ps {
 		c := a.stripCell(k)
 		if p < 0 {
@@ -210,7 +184,7 @@ func (a *App) drawStrip(dc uintptr) {
 			continue
 		}
 		fillRect(dc, int(c.Left), int(c.Top), int(c.Right), int(c.Bottom), rgb(17, 17, 17))
-		if img := a.stripImgs[stripKey{a.smart, p}]; img != nil {
+		if img := a.stripImgs[stripKey{a.smartOn(), p}]; img != nil {
 			drawImage(dc, img, c) // 枠は映像と同じ縦横比なので、余白なく収まる
 		}
 		if k == side { // 現在位置は枠で強調する（絵の上に重ねる）
@@ -290,6 +264,61 @@ func (a *App) onWheel(horiz bool, delta int, lp uintptr) {
 	n := a.wheelAcc / 120
 	a.wheelAcc -= n * 120
 	if n != 0 {
+		a.swipeStepping = horiz // タッチパッドのスワイプは、指の動きに合わせてもう動かしている
 		a.step(n)
+		a.swipeStepping = false
 	}
+	// タッチパッドの横スワイプでは、一覧を指の動きに合わせて動かす（1 目盛りに満たない分）
+	if horiz {
+		a.scrollPartial = -float64(a.wheelAcc) / 120
+		a.lastWheel = time.Now()
+		a.startStripAnim()
+	}
+}
+
+// 位置を動かしたときに、サムネイル一覧を滑らかに流す（Mac 版と同じ）。仕様: docs/spec/preview.md#サムネイル一覧
+const stripAnimTimer = 3
+
+// stripMoved は、位置を動かす前の一覧 old と、動かしたあとの一覧から、新しい中央の絵が元いた所から中央へ
+// 滑らかに動くように、ずらす量を足す。
+func (a *App) stripMoved(old []int) {
+	if !a.showThumbs || a.play != nil || a.swipeStepping {
+		return
+	}
+	cur := a.stripPositions()
+	if len(cur) != len(old) {
+		return
+	}
+	mid := len(cur) / 2
+	for i, p := range old {
+		if p == cur[mid] && p >= 0 && i != mid {
+			a.stripShift += float64(i - mid)
+			a.stripAnimFrom, a.stripAnimAt = a.stripShift, time.Now()
+			a.startStripAnim()
+			return
+		}
+	}
+}
+
+func (a *App) startStripAnim() { call(pSetTimer, a.hwnd, stripAnimTimer, 15, 0) }
+
+// onStripAnim は、ずらす量を 0.2 秒で 0 へ戻す（だんだん遅く）。スワイプの途中の分は、0.15 秒動きが無ければ戻す。
+func (a *App) onStripAnim() {
+	if a.stripShift != 0 {
+		p := min(time.Since(a.stripAnimAt).Seconds()/0.2, 1)
+		a.stripShift = a.stripAnimFrom * (1 - p) * (1 - p)
+		if p >= 1 {
+			a.stripShift = 0
+		}
+	}
+	if a.scrollPartial != 0 && time.Since(a.lastWheel) > 150*time.Millisecond {
+		a.scrollPartial *= 0.6
+		if math.Abs(a.scrollPartial) < 0.01 {
+			a.scrollPartial, a.wheelAcc = 0, 0
+		}
+	}
+	if a.stripShift == 0 && a.scrollPartial == 0 {
+		call(pKillTimer, a.hwnd, stripAnimTimer)
+	}
+	call(pInvalidateRect, a.hwnd, uintptr(unsafe.Pointer(&a.rcStrip)), 0)
 }

@@ -11,20 +11,22 @@ import (
 	"sort"
 )
 
-// Picture は、映像の PES 1 つ（地デジの MPEG-2 では絵 1 枚）。
+// Picture は、映像の PES 1 つ（地デジの MPEG-2 や AVCHD の H.264 では絵 1 枚）。
 type Picture struct {
 	Coded    int   // 符号化の順番（ファイルの中の順番）
 	Pkt      int64 // PES が始まるパケットの番号
 	PTS, DTS int64 // 90kHz。巻き戻りを展開した値。DTS が無ければ PTS と同じ
-	Type     byte  // 'I' 'P' 'B'（分からなければ 0）
-	TRef     int   // temporal_reference（MPEG-2）
+	// Type は 'I' 'P' 'B'（分からなければ 0）。'I' はキーフレーム（そこから先が、前の絵を参照せずにデコードできる絵）。
+	// H.264 では IDR だけを 'I' にする（IDR でない I は、後ろの絵が前の GOP を参照しうるので 'P' と同じに扱う）
+	Type byte
+	TRef int // temporal_reference（MPEG-2）
 }
 
 // Pictures は、映像の PES をすべて読み、符号化の順番で返す。
-// 1 つの PES に絵が 1 枚ずつ入っていて、どれにも PTS がある映像（地デジの MPEG-2 など）を前提にする。
+// 1 つの PES に絵が 1 枚ずつ入っていて、どれにも PTS がある映像（地デジの MPEG-2、AVCHD の H.264 など）を前提にする。
 func Pictures(info *core.TSInfo) ([]Picture, error) {
-	if info.VideoType != core.VTMPEG2 {
-		return nil, errors.New("pictures: MPEG-2 only")
+	if info.VideoType != core.VTMPEG2 && info.VideoType != core.VTH264 {
+		return nil, errors.New("pictures: MPEG-2 / H.264 only")
 	}
 	f, err := os.Open(info.Path)
 	if err != nil {
@@ -64,7 +66,9 @@ func Pictures(info *core.TSInfo) ([]Picture, error) {
 				}
 				p.DTS = d
 			}
-			if ph := findPictureHeader(es); ph != nil {
+			if info.VideoType == core.VTH264 {
+				p.Type = h264PicType(es)
+			} else if ph := findPictureHeader(es); ph != nil {
 				p.TRef = int(ph[0])<<2 | int(ph[1]>>6)
 				p.Type = " IPB"[ph[1]>>3&7]
 			}

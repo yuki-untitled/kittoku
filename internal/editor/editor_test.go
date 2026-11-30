@@ -233,3 +233,27 @@ func TestSessionPlayStrip(t *testing.T) {
 		t.Errorf("一覧を求めただけで現在位置が %d に動いた", s.Cur)
 	}
 }
+
+func TestStepCaption(t *testing.T) {
+	// 仕様: docs/spec/captions.md#字幕の一覧から移動（↑ / ↓ で前後の字幕へ）
+	s := session(t)
+	s.Captions = []captions.Caption{{Start: 1.0, End: 2.0}, {Start: 3.0, End: 4.0}, {Start: 5.0, End: 6.0}}
+	at := func() int { return s.CaptionIndex() }
+	if !s.StepCaption(1) || at() != 0 {
+		t.Fatalf("先頭から ↓ で字幕 %d", at())
+	}
+	if !s.StepCaption(1) || at() != 1 {
+		t.Fatalf("↓ で字幕 %d", at())
+	}
+	if !s.StepCaption(-1) || at() != 0 { // 字幕 2 の始まりにいるので、1 つ前へ
+		t.Fatalf("↑ で字幕 %d", at())
+	}
+	s.GoTo(s.NearestPos(3.6))            // 字幕 2 の途中
+	if !s.StepCaption(-1) || at() != 1 { // 途中にいるので、いまの字幕の始まりへ
+		t.Fatalf("途中から ↑ で字幕 %d", at())
+	}
+	s.GoTo(s.NearestPos(5.5))
+	if s.StepCaption(1) { // 最後の字幕より後には無い
+		t.Fatal("最後の字幕の後で ↓ が動いた")
+	}
+}

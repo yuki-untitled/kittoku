@@ -252,7 +252,8 @@ func ParsePES(d []byte) (pts int64, has bool, es []byte) {
 	return
 }
 
-func readUE(data []byte, bp int) (int, int, bool) {
+// ReadUE は、指数ゴロム符号（ue(v)）を、ビットの位置 bp から読む（値・次のビットの位置・読めたか）。
+func ReadUE(data []byte, bp int) (int, int, bool) {
 	zeros := 0
 	for {
 		b := bp >> 3
@@ -331,11 +332,11 @@ func isKeyH264(es []byte) bool {
 				end = len(es)
 			}
 			rbsp := es[j+1 : end]
-			_, bp, ok := readUE(rbsp, 0)
+			_, bp, ok := ReadUE(rbsp, 0)
 			if !ok {
 				return false
 			}
-			st, _, ok := readUE(rbsp, bp)
+			st, _, ok := ReadUE(rbsp, bp)
 			return ok && (st%5 == 2 || st%5 == 4)
 		}
 		i = j
@@ -768,6 +769,9 @@ type PktWriter struct {
 	ats   *ATSTable
 	base  int64 // 区間の先頭の ATS（192 バイトで書くとき）
 	buf   []byte
+	// 書いたパケットの、PID ごとの最後の連続性カウンタ（区間をつなぐときに、次の区間を続きの値から始めるため）
+	ccLast [8192]byte
+	ccSeen [8192]bool
 }
 
 func NewPktWriter(info *TSInfo, dst io.Writer, outPSize int) *PktWriter {
@@ -790,6 +794,9 @@ func (w *PktWriter) StartSeg(st int64) {
 
 // put は、188 バイトの TS パケット p を書く。pkt は、到着時刻を決める元のパケット番号。raw は元の形式のままのパケット（あれば）。
 func (w *PktWriter) Put(p []byte, pkt int64, raw []byte) {
+	if pid := int(p[1]&0x1F)<<8 | int(p[2]); pid != 0x1FFF {
+		w.ccLast[pid], w.ccSeen[pid] = p[3]&0x0F, true
+	}
 	switch {
 	case w.psize == w.info.PSize && raw != nil:
 		w.buf = append(w.buf, raw...)
@@ -803,6 +810,15 @@ func (w *PktWriter) Put(p []byte, pkt int64, raw []byte) {
 		w.buf = append(w.buf, raw[:w.info.Hdr]...)
 		w.buf = append(w.buf, p[:188]...)
 	}
+}
+
+// NextCC は、PID の次のペイロードのあるパケットに付ける連続性カウンタ（まだ書いていなければ ok は false）。
+// スマートカットで作り直した区間を、前の区間に途切れずにつなぐのに使う。
+func (w *PktWriter) NextCC(pid int) (cc byte, ok bool) {
+	if !w.ccSeen[pid] {
+		return 0, false
+	}
+	return (w.ccLast[pid] + 1) & 0x0F, true
 }
 
 func (w *PktWriter) FlushIfLarge() error {

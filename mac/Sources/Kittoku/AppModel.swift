@@ -206,7 +206,7 @@ final class AppModel {
         smart = s["smart"] as? Bool ?? false
         posText = s["posText"] as? String ?? ""
         selText = s["selText"] as? String ?? ""
-        strip = s["strip"] as? [Int] ?? []
+        setStrip(s["strip"] as? [Int] ?? [])
         caption = s["caption"] as? String ?? ""
         screen = CaptionScreen(s["screen"])
         captionIdx = s["captionIdx"] as? Int ?? -1
@@ -389,6 +389,18 @@ final class AppModel {
 
     func goToCaption(_ i: Int) { stopPlayback(); if send(["op": "captionGo", "index": i]) { schedulePreview() } }
 
+    /// 前（d < 0）/ 次（d > 0）の字幕の位置へ移る（↑ / ↓）。仕様: docs/spec/captions.md#字幕の一覧から移動
+    func stepCaption(_ d: Int) {
+        guard isOpen else { return }
+        let before = cur
+        stopPlayback()
+        if send(["op": "captionStep", "d": d]), cur != before { schedulePreview() }
+    }
+
+    /// 字幕の検索欄に移る（⌘F）。CaptionList が、この値が変わったら検索欄にフォーカスを移す。
+    var focusSearchRequest = 0
+    func focusCaptionSearch() { focusSearchRequest += 1 }
+
     func toggleCaptions() {
         showCaptions.toggle()
         UserDefaults.standard.set(!showCaptions, forKey: "hideCaptions")
@@ -451,6 +463,25 @@ final class AppModel {
     private var playAsked = -1.0 // 最後に playAt を問い合わせた時刻
     /// 再生中のサムネイル一覧を滑らかに流すための情報: 右から入ってくる 1 枚と、中央のキーフレームから次のキーフレームまでの時刻。
     var stripAfter = -1
+    /// 位置を動かしたときに、サムネイル一覧を滑らかに流すためのずらす量（枠の数。0 へ向けて動かす）。
+    /// 仕様: docs/spec/preview.md#サムネイル一覧
+    var stripShift = 0.0
+    /// トラックパッドで横にスワイプしている途中の、指の動きに合わせたずらす量（枠の数。-1〜1）
+    var scrollPartial = 0.0
+    @ObservationIgnored private var swipeStepping = false
+
+    /// 一覧に並べる位置を変える。位置を動かしたときは、新しい中央の絵が元いた所から中央へ滑らかに動くようにする
+    /// （トラックパッドのスワイプで動いたときは、指の動きに合わせてもう動いているので、ここでは動かさない）。
+    private func setStrip(_ newStrip: [Int]) {
+        defer { strip = newStrip }
+        guard !playing, !swipeStepping, newStrip.count == strip.count, newStrip != strip else { return }
+        let mid = newStrip.count / 2
+        guard newStrip[mid] >= 0, let i = strip.firstIndex(of: newStrip[mid]) else { return }
+        stripShift += Double(i - mid)
+        DispatchQueue.main.async {
+            withAnimation(.easeOut(duration: 0.2)) { self.stripShift = 0 }
+        }
+    }
     private var stripT0 = 0.0
     private var stripT1 = 0.0
     /// 再生中に、一覧を左へずらす量（枠 1 つ分を 1 とする）。再生していなければ 0。
@@ -522,6 +553,8 @@ final class AppModel {
               let r = try? Bridge.call(["op": "playAt", "t": t]) else { return }
         playAsked = t
         screen = CaptionScreen(r["screen"])
+        // 字幕の欄も、再生している時刻の字幕を強調して上下中央に出す（ContentView の onChange でスクロール）
+        if let ci = r["caption"] as? Int, ci != captionIdx { captionIdx = ci }
         stripT0 = r["t0"] as? Double ?? 0
         stripT1 = r["t1"] as? Double ?? 0
         let after = r["after"] as? Int ?? -1
@@ -579,7 +612,20 @@ final class AppModel {
         var n = 0
         while scrollAcc <= -unit { scrollAcc += unit; n += 1 }
         while scrollAcc >= unit { scrollAcc -= unit; n -= 1 }
-        if n != 0 { step(n) }
+        if n != 0 {
+            swipeStepping = e.hasPreciseScrollingDeltas
+            step(n)
+            swipeStepping = false
+        }
+        // トラックパッドでは、一覧を指の動きに合わせて動かす。指を離したら、元の位置へ滑らかに戻す
+        if e.hasPreciseScrollingDeltas {
+            if e.phase == .ended || e.phase == .cancelled {
+                scrollAcc = 0
+                withAnimation(.easeOut(duration: 0.2)) { scrollPartial = 0 }
+            } else {
+                scrollPartial = scrollAcc / unit
+            }
+        }
         return true
     }
 

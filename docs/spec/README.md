@@ -7,13 +7,13 @@
 |---|---|---|---|
 | [ts-input.md](ts-input.md) | TS / M2TS / AVCHD の読み込み、形式の判別、エラー | 含む | 実装済み・自動テストあり |
 | [cut-export.md](cut-export.md) | キーフレーム単位の無劣化カットと書き出し、形式の変換 | 含む | 実装済み・自動テストあり |
-| [gui.md](gui.md) | 操作画面（Windows / Mac 共通の振る舞い） | 含む | Windows は実装済み。Mac は基本の操作（開く・プレビュー・サムネイル一覧・タイムライン・範囲と区間・残す / 消す・スマートカット・無劣化の書き出し・MP4 への入れ替え・変換・再生・字幕・プロジェクト・日英）まで実装済み。編集の状態（internal/editor）は自動テストあり |
-| [i18n.md](i18n.md) | 日本語と英語の切り替え | 含む | Windows・CLI で実装済み・自動テストあり（リリースノートは配布のときに対応） |
-| [remove-mode.md](remove-mode.md) | 消す区間の指定 | 含む | Windows・CLI で実装済み・自動テストあり |
+| [gui.md](gui.md) | 操作画面（Windows / Mac で同じ画面） | 含む | Windows・Mac で実装済み。編集の状態は両方とも internal/editor を使う（自動テストあり）。Mac は画面を確認済み、Windows は実機で未確認 |
+| [i18n.md](i18n.md) | 日本語と英語の切り替え | 含む | Windows・Mac・CLI で実装済み・自動テストあり。リリースノートは日英で用意済み |
+| [remove-mode.md](remove-mode.md) | 消す区間の指定 | 含む | Windows・Mac・CLI で実装済み・自動テストあり |
 | [project-file.md](project-file.md) | 区間や設定の保存・読み込み | 含む | Windows・Mac・CLI で実装済み・自動テストあり（Mac は保存・開き直しを確認済み） |
 | [cli.md](cli.md) | コマンドライン版 | 含む | 実装済み・自動テストあり（`detect-cm`・`convert` は各機能と一緒に追加） |
-| [preview.md](preview.md) | プレビューとサムネイル一覧 | 含む | Windows で実装済み（縦横比・インターレース対策・フレーム単位のプレビューと、サムネイル一覧の並べ方は自動テストあり。一覧の表示とクリックは実機で未確認） |
-| [smart-cut.md](smart-cut.md) | 端だけ再エンコードして、フレーム単位で切る | 含む | MPEG-2 は core・CLI・Windows の画面で実装済み（受入基準 1〜7・9 を自動テストで確認）。H.264 と受入基準 12（実機の確認）は未 |
+| [preview.md](preview.md) | プレビューとサムネイル一覧 | 含む | Windows・Mac で実装済み（縦横比・インターレース対策・フレーム単位のプレビューと、サムネイル一覧の並べ方は自動テストあり。Mac は画面を確認済み、Windows は実機で未確認） |
+| [smart-cut.md](smart-cut.md) | 端だけ再エンコードして、フレーム単位で切る | 含む | MPEG-2 と H.264（IDR をキーフレームとするもの。AVCHD など）を core・CLI・Windows と Mac の画面で実装済み（MPEG-2 は受入基準 1〜7・9、H.264 は合成した AVCHD 風の映像で 1〜5・7 を自動テストで確認）。本物の AVCHD での確認（受入基準 11）と、受入基準 12（実機の確認）は未 |
 | [convert.md](convert.md) | MP4 への入れ替え・変換 | 含む | 初版の範囲（入れ替え・かんたん設定）を core・CLI・Windows と Mac の画面で実装済み（Mac の橋渡しは自動テストあり）。詳細設定などは v0.2 以降 |
 | [playback.md](playback.md) | 画面の中で、映像と音声を再生する | 含む | Mac・Windows で実装済み（取り出しの引数は自動テストあり。Mac は再生・停止・字幕を確認済み。音と映像のずれは耳で確認待ち。Windows は実機で未確認） |
 | [captions.md](captions.md) | 字幕の読み取り・プレビューへの表示・一覧から移動・MP4 への字幕トラック | 含む | core・CLI・Windows・Mac で実装済み（読み取り・終わりの時刻・配置・外字の絵・検索・MP4 の字幕トラックは自動テストあり。テレビと同じ見た目は Mac で描いた画像を確認済み、Windows は実機で未確認。受入基準 1 は「字幕の例」待ち） |

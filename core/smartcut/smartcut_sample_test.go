@@ -236,6 +236,9 @@ func psnrFrames(t *testing.T, src *smartSrc, out string, start, end int) []float
 	w, h := 1440, 1080
 	if seq, err := src.seq(); err == nil {
 		w, h = seq.Width, seq.Height
+	} else if f := ffprobeFields(t, src.info.Path, "v:0", "width,height"); f["width"] != "" { // H.264 など
+		w, _ = strconv.Atoi(f["width"])
+		h, _ = strconv.Atoi(f["height"])
 	}
 	fa, fb := make([]byte, w*h), make([]byte, w*h)
 	var vals []float64

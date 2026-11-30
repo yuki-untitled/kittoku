@@ -28,7 +28,8 @@ func countFrames(t *testing.T, path string) int {
 func videoDecodeErrors(t *testing.T, path string) int {
 	t.Helper()
 	e, _ := exec.Command("ffmpeg", "-v", "error", "-xerror", "-i", path, "-map", "0:v", "-f", "null", "-").CombinedOutput()
-	return strings.Count(string(e), "mpeg2video")
+	// デコーダの誤りに加え、読み込みで壊れたと判断されたパケット（区間のつなぎ目の連続性カウンタの途切れなど）も数える
+	return strings.Count(string(e), "mpeg2video") + strings.Count(string(e), "corrupt")
 }
 
 func TestSmartCut_Synthetic(t *testing.T) {

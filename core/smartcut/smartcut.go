@@ -57,6 +57,8 @@ type smartCut struct {
 	frameDur int64
 	seq      *m2vSeq
 	ext      m2vPicExt
+	h264     *h264Params // H.264 のとき、元の設定
+	vbvBits  int         // デコーダのバッファの大きさ（MPEG-2 は VBV、H.264 は CPB）
 	opt      SmartOptions
 	ats      *core.ATSTable
 	src      string // デコード用に切り出した TS（ffmpeg に渡す）
@@ -73,6 +75,7 @@ type Frames struct {
 	base     int64     // 最初の PTS（時刻 0 の位置。キーフレームの時刻と同じ基準）
 	FrameDur int64     // 1 フレームの長さ（90kHz）
 	first    int       // デコードできる最初のフレーム（表示の番号）
+	h264     bool      // H.264（端の作り直し方が MPEG-2 と違う）
 }
 
 // LoadFrames は、映像の絵の一覧を作る。スマートカットに対応していない映像ならエラー。
@@ -84,7 +87,23 @@ func LoadFrames(info *core.TSInfo) (*Frames, error) {
 	if err != nil {
 		return nil, err
 	}
-	return NewFrames(pics)
+	if info.VideoType == core.VTH264 {
+		// キーフレーム（IDR）が 2 つ以上無ければ、IDR でない I をキーフレームにしている（初版では扱わない）
+		n := 0
+		for _, p := range pics {
+			if p.Type == 'I' {
+				n++
+			}
+		}
+		if n < 2 {
+			return nil, errH264OpenGOP()
+		}
+	}
+	f, err := NewFrames(pics)
+	if f != nil {
+		f.h264 = info.VideoType == core.VTH264
+	}
+	return f, err
 }
 
 func NewFrames(pics []Picture) (*Frames, error) {
@@ -147,7 +166,7 @@ func (f *Frames) IsKey(d int) bool { return d >= len(f.Disp) || f.Disp[d].Type =
 // SmartSupported は、スマートカットできる映像かを返す（できなければ理由）。
 // 仕様: docs/spec/smart-cut.md#対応する映像
 func SmartSupported(info *core.TSInfo) error {
-	if info.VideoType != core.VTMPEG2 {
+	if info.VideoType != core.VTMPEG2 && info.VideoType != core.VTH264 {
 		return i18n.Err("err.smart_codec", info.CodecName())
 	}
 	return nil
@@ -274,6 +293,9 @@ func (c *smartCut) run(start, end int, w *core.PktWriter) (*SmartResult, error) 
 		defer os.RemoveAll(dir)
 		c.opt.TempDir = dir
 	}
+	if c.info.VideoType == core.VTH264 {
+		return c.runH264(start, end, w)
+	}
 
 	// ---- 先頭の計画 ----
 	K := start // 元のまま残す最初の I（表示の番号）
@@ -398,6 +420,13 @@ func (c *smartCut) prepare(cLo, cHi int) error {
 		if err != nil {
 			return err
 		}
+		if c.info.VideoType == core.VTH264 {
+			if c.h264, err = probeH264(c.opt.FFmpeg, c.src, es); err != nil {
+				return err
+			}
+			c.vbvBits = c.h264.CPBBits
+			return nil
+		}
 		if c.seq, err = parseSeq(es); err != nil {
 			return err
 		}
@@ -405,6 +434,7 @@ func (c *smartCut) prepare(cLo, cHi int) error {
 		if c.ext, ok = parsePicExt(es); !ok {
 			return errors.New("smartcut: picture_coding_extension が見つかりません")
 		}
+		c.vbvBits = c.seq.VBVBufferBits
 		return nil
 	}
 	return errors.New("smartcut: 範囲に I フレームがありません")
@@ -603,7 +633,7 @@ func (c *smartCut) write(w *core.PktWriter, start, end int, encHead, encTail fun
 	}
 	// 機械による時刻の補間の差を見込んで、バッファは上限の 95% までにする。
 	// ただし元の録画がそれを超えている場所では、元の録画の同じ場所の最大量までは認める（元より悪くしない）
-	vbvLimit := c.seq.VBVBufferBits / 8 * 95 / 100
+	vbvLimit := c.vbvBits / 8 * 95 / 100
 	assign := map[int64][]byte{}
 	firstUsed, lastUsed := copyFrom, copyTo-1
 
@@ -765,8 +795,13 @@ func (c *smartCut) write(w *core.PktWriter, start, end int, encHead, encTail fun
 		Z = info.Total - 1
 	}
 
-	// 書き出す（連続性カウンタは、区間の中で PID ごとにつなげ直す）
+	// 書き出す（連続性カウンタは PID ごとにつなげ直す。前の区間を書いてあれば、その続きの値から始める）
 	var cc [8192]byte
+	for pid := range cc {
+		if v, ok := w.NextCC(pid); ok {
+			cc[pid] = v
+		}
+	}
 	emit := func(p []byte, idx int64, raw []byte) {
 		pid := int(p[1]&0x1F)<<8 | int(p[2])
 		q := append([]byte(nil), p[:188]...)
@@ -1151,6 +1186,20 @@ func (f *Frames) RebuildEstimate(s, e int) int {
 	s = max(s, f.first)
 	if s >= e || (f.IsKey(s) && f.IsKey(e)) {
 		return 0
+	}
+	if f.h264 { // H.264: 先頭は次の IDR まで、末尾は直前の IDR から作り直す（runH264 と同じ）
+		k := s
+		if !f.IsKey(s) {
+			k = f.KeyAtOrAfter(s)
+		}
+		l := e
+		if e < len(f.Disp) && !f.IsKey(e) {
+			l = f.KeyAtOrBefore(e - 1)
+		}
+		if k >= e || l < k {
+			return e - s
+		}
+		return (k - s) + (e - l)
 	}
 	k := f.KeyAtOrAfter(s)
 	if !f.IsKey(s) && (k >= e || k-s < 3) {

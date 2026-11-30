@@ -95,6 +95,8 @@ func (a *App) setLanguage(code string) {
 
 // applyTexts は、画面のすべての文言をいまの言語で設定し直す。区間や選択などの状態は変えない。
 func (a *App) applyTexts() {
+	setText(a.lblSegs, i18n.T("tab.segments"))
+	setText(a.lblCaps, i18n.T("tab.captions"))
 	for id, key := range buttonKeys {
 		setText(a.btn[id], i18n.T(key))
 	}
@@ -108,7 +110,7 @@ func (a *App) applyTexts() {
 		sel = 0
 	}
 	sendMsg(a.cmbFmt, cbSetCurSel, uintptr(sel), 0)
-	if a.info == nil {
+	if a.s == nil {
 		setText(a.lblFile, i18n.T("label.no_file"))
 		if !a.busy {
 			setText(a.lblInfo, "")

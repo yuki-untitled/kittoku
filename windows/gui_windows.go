@@ -8,9 +8,8 @@ import (
 	"context"
 	"fmt"
 	"github.com/yuki-untitled/kittoku/core"
-	"github.com/yuki-untitled/kittoku/core/captions"
-	"github.com/yuki-untitled/kittoku/core/smartcut"
 	"github.com/yuki-untitled/kittoku/i18n"
+	"github.com/yuki-untitled/kittoku/internal/editor"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,6 +39,8 @@ var (
 	pCreateWindowExW     = user32.NewProc("CreateWindowExW")
 	pDefWindowProcW      = user32.NewProc("DefWindowProcW")
 	pGetMessageW         = user32.NewProc("GetMessageW")
+	pGetFocus            = user32.NewProc("GetFocus")
+	pIsChild             = user32.NewProc("IsChild")
 	pTranslateMessage    = user32.NewProc("TranslateMessage")
 	pDispatchMessageW    = user32.NewProc("DispatchMessageW")
 	pPostQuitMessage     = user32.NewProc("PostQuitMessage")
@@ -69,6 +70,7 @@ var (
 	pGetDC               = user32.NewProc("GetDC")
 	pReleaseDC           = user32.NewProc("ReleaseDC")
 	pGetSysColor         = user32.NewProc("GetSysColor")
+	pGetSysColorBrush    = user32.NewProc("GetSysColorBrush")
 	pSetWindowPos        = user32.NewProc("SetWindowPos")
 	pDestroyWindow       = user32.NewProc("DestroyWindow")
 	pSetProcessDPIAware  = user32.NewProc("SetProcessDPIAware")
@@ -177,73 +179,75 @@ type OPENFILENAMEW struct {
 }
 
 const (
-	wmSize         = 0x0005
-	wmClose        = 0x0010
-	wmDestroy      = 0x0002
-	wmPaint        = 0x000F
-	wmEraseBkgnd   = 0x0014
-	wmGetMinMax    = 0x0024
-	wmSetFont      = 0x0030
-	wmKeyDown      = 0x0100
-	wmCommand      = 0x0111
-	wmTimer        = 0x0113
-	wmMouseMove    = 0x0200
-	wmLButtonDown  = 0x0201
-	wmLButtonUp    = 0x0202
-	wmMouseWheel   = 0x020A
-	wmMouseHWheel  = 0x020E
-	wmDropFiles    = 0x0233
-	wmDpiChanged   = 0x02E0
-	wmApp          = 0x8000
-	wsOverlapped   = 0x00CF0000
-	wsClipChild    = 0x02000000
-	wsClipSibling  = 0x04000000
-	wsVisible      = 0x10000000
-	wsChild        = 0x40000000
-	wsTabStop      = 0x00010000
-	wsGroup        = 0x00020000
-	wsBorder       = 0x00800000
-	wsVScroll      = 0x00200000
-	wsExAcceptFile = 0x00000010
-	bsPush         = 0x0
-	bsAutoRadio    = 0x9
-	ssLeft         = 0x0
-	ssNoPrefix     = 0x80
-	ssEndEllipsis  = 0x4000
-	lbsNoIntHeight = 0x0100
-	bmGetCheck     = 0x00F0
-	bmSetCheck     = 0x00F1
-	lbAddString    = 0x0180
-	lbDeleteString = 0x0182
-	lbResetContent = 0x0184
-	lbGetCurSel    = 0x0188
-	lbSetCurSel    = 0x0186
-	cbAddString    = 0x0143
-	cbGetCurSel    = 0x0147
-	cbSetCurSel    = 0x014E
-	cbResetContent = 0x014B
-	cbsDropList    = 0x0003
-	pbmSetRange32  = 0x0406
-	pbmSetPos      = 0x0402
-	srcCopy        = 0x00CC0020
-	idcArrow       = 32512
-	swShowNormal   = 1
-	dtCenter       = 0x1
-	dtVCenter      = 0x4
-	dtSingleLine   = 0x20
-	dtEndEllipsis  = 0x8000
-	dtWordBreak    = 0x0010
-	dtNoPrefix     = 0x800
-	colorBtnFace   = 15
-	mbOK           = 0x0
-	mbYesNo        = 0x4
-	mbYesNoCancel  = 0x3
-	mbIconError    = 0x10
-	mbIconInfo     = 0x40
-	mbIconWarn     = 0x30
-	idYes          = 6
-	idNo           = 7
-	cwUseDefault   = 0x80000000
+	wmSize           = 0x0005
+	wmClose          = 0x0010
+	wmDestroy        = 0x0002
+	wmPaint          = 0x000F
+	wmEraseBkgnd     = 0x0014
+	wmGetMinMax      = 0x0024
+	wmSetFont        = 0x0030
+	wmCtlColorStatic = 0x0138
+	wmKeyDown        = 0x0100
+	wmCommand        = 0x0111
+	wmTimer          = 0x0113
+	wmMouseMove      = 0x0200
+	wmLButtonDown    = 0x0201
+	wmLButtonUp      = 0x0202
+	wmMouseWheel     = 0x020A
+	wmMouseHWheel    = 0x020E
+	wmDropFiles      = 0x0233
+	wmDpiChanged     = 0x02E0
+	wmApp            = 0x8000
+	wsOverlapped     = 0x00CF0000
+	wsClipChild      = 0x02000000
+	wsClipSibling    = 0x04000000
+	wsVisible        = 0x10000000
+	wsChild          = 0x40000000
+	wsTabStop        = 0x00010000
+	wsGroup          = 0x00020000
+	wsBorder         = 0x00800000
+	wsVScroll        = 0x00200000
+	wsExAcceptFile   = 0x00000010
+	bsPush           = 0x0
+	bsAutoRadio      = 0x9
+	bsPushLike       = 0x1000
+	ssLeft           = 0x0
+	ssNoPrefix       = 0x80
+	ssEndEllipsis    = 0x4000
+	lbsNoIntHeight   = 0x0100
+	bmGetCheck       = 0x00F0
+	bmSetCheck       = 0x00F1
+	lbAddString      = 0x0180
+	lbDeleteString   = 0x0182
+	lbResetContent   = 0x0184
+	lbGetCurSel      = 0x0188
+	lbSetCurSel      = 0x0186
+	cbAddString      = 0x0143
+	cbGetCurSel      = 0x0147
+	cbSetCurSel      = 0x014E
+	cbResetContent   = 0x014B
+	cbsDropList      = 0x0003
+	pbmSetRange32    = 0x0406
+	pbmSetPos        = 0x0402
+	srcCopy          = 0x00CC0020
+	idcArrow         = 32512
+	swShowNormal     = 1
+	dtCenter         = 0x1
+	dtVCenter        = 0x4
+	dtSingleLine     = 0x20
+	dtEndEllipsis    = 0x8000
+	dtWordBreak      = 0x0010
+	dtNoPrefix       = 0x800
+	colorBtnFace     = 15
+	mbOK             = 0x0
+	mbYesNo          = 0x4
+	mbYesNoCancel    = 0x3
+	mbIconError      = 0x10
+	mbIconInfo       = 0x40
+	mbIconWarn       = 0x30
+	idYes            = 6
+	idNo             = 7
+	cwUseDefault     = 0x80000000
 
 	idOpen = 101 + iota
 	idFirst
@@ -283,6 +287,8 @@ const (
 	idCapList
 	idPlay
 	idMenuPlayer
+	idMenuExport
+	idMenuFindCaption
 )
 
 // 出力形式。psize: 0=元と同じ / 188=TS / 192=M2TS系(BDAV, AVCHD)
@@ -359,6 +365,10 @@ type App struct {
 	dpi     int
 	font    uintptr
 	fontBig uintptr
+	// fontHead: ファイル名と、区間・字幕の欄の見出し（Mac 版の headline と同じ太字）
+	fontHead uintptr
+	// 中段の左右の欄の見出し（「区間」「字幕」）。仕様: docs/spec/gui.md#画面の並び
+	lblSegs, lblCaps uintptr
 
 	btn                               map[int]uintptr
 	lblFile, lblInfo, lblStatus, pbar uintptr
@@ -374,32 +384,27 @@ type App struct {
 	stripSeq   int
 	// 字幕。仕様: docs/spec/captions.md
 	edSearch, capList uintptr
-	capTab            bool // 区間リストの欄に字幕の一覧を出している
-	captions          []captions.Caption
-	capLoaded         bool
+	capTab            bool  // 区間リストの欄に字幕の一覧を出している
 	capRows           []int // 一覧の各行の字幕の番号
+	capShown          int   // 一覧で強調している字幕の番号（再生中に変わったら合わせ直す）
 	showCaptions      bool
 	// 再生。仕様: docs/spec/playback.md
-	play               *player
-	playT              float64
-	playStripC         int       // 再生中の、サムネイル一覧の中心の位置
-	wheelAcc           int       // ためたホイールの量（120 で 1 つ動く）
-	lastHWheel         time.Time // 最後に横のスクロールが届いた時刻
-	iconFont, markFont uintptr
-	tips               uintptr
-	capFonts           map[[2]int]uintptr // 字幕の書体（高さ・幅ごと）
+	play       *player
+	playT      float64
+	playStripC int // 再生中の、サムネイル一覧の中心の位置
+	wheelAcc   int // ためたホイールの量（120 で 1 つ動く）
+	// サムネイル一覧を滑らかに流すための、ずらす量（枠の数）。仕様: docs/spec/preview.md#サムネイル一覧
+	stripShift, stripAnimFrom, scrollPartial float64
+	stripAnimAt, lastWheel                   time.Time
+	swipeStepping                            bool
+	lastHWheel                               time.Time // 最後に横のスクロールが届いた時刻
+	iconFont, markFont                       uintptr
+	tips                                     uintptr
+	capFonts                                 map[[2]int]uintptr // 字幕の書体（高さ・幅ごと）
 
-	info   *core.TSInfo
-	bounds []core.KF
-	cur    int
-	inB    int
-	outB   int
-	segs   [][2]int
-	// removeMode: true なら segs は「消す区間」。仕様: docs/spec/remove-mode.md#モード
-	removeMode bool
-	// smart: スマートカット。オンのとき位置（cur・inB・outB・segs）はフレームの番号。仕様: docs/spec/smart-cut.md
-	smart bool
-	fr    *smartcut.Frames
+	// s: 開いている録画の編集の状態（現在位置・選択範囲・区間・モード・スマートカット・字幕）。開いていなければ nil。
+	// Mac 版と同じ internal/editor を使い、操作の振る舞いを両方でそろえる。仕様: docs/spec/gui.md
+	s *editor.Session
 	// projPath: 開いている / 保存したプロジェクト。dirty: 未保存の変更がある。仕様: docs/spec/project-file.md
 	projPath string
 	dirty    bool
@@ -439,6 +444,7 @@ func (a *App) makeFonts() {
 	if a.font != 0 {
 		call(pDeleteObject, a.font)
 		call(pDeleteObject, a.fontBig)
+		call(pDeleteObject, a.fontHead)
 	}
 	mk := func(pt int, weight int) uintptr {
 		return call(pCreateFontW, uintptr(-(pt * a.dpi / 72)), 0, 0, 0, uintptr(weight), 0, 0, 0,
@@ -446,12 +452,20 @@ func (a *App) makeFonts() {
 	}
 	a.font = mk(9, 400)
 	a.fontBig = mk(13, 700)
+	a.fontHead = mk(10, 700)
 	if a.ready {
-		sendMsg(a.lblFile, wmSetFont, a.font, 1)
 		for _, h := range a.allControls() {
 			sendMsg(h, wmSetFont, a.font, 1)
 		}
+		a.applyHeadFonts()
 		a.applyIconFonts()
+	}
+}
+
+// applyHeadFonts は、ファイル名と、左右の欄の見出しを太字にする（Mac 版と同じ見た目）。
+func (a *App) applyHeadFonts() {
+	for _, h := range []uintptr{a.lblFile, a.lblSegs, a.lblCaps} {
+		sendMsg(h, wmSetFont, a.fontHead, 1)
 	}
 }
 
@@ -477,8 +491,11 @@ func (a *App) createControls() {
 	sendMsg(a.btn[idRadioSep], bmSetCheck, 1, 0)
 	// 仕様: docs/spec/remove-mode.md#モード
 	a.btn[idSmart] = a.mk("BUTTON", "", bsAutoCheckbox|wsGroup|wsTabStop, idSmart)
-	a.btn[idModeKeep] = a.mk("BUTTON", "", bsAutoRadio|wsGroup|wsTabStop, idModeKeep)
-	a.btn[idModeRemove] = a.mk("BUTTON", "", bsAutoRadio, idModeRemove)
+	// 「残す区間 / 消す区間」は、Mac 版の切り替えボタン（segmented）と同じく、押し込み式の 2 つのボタンにする
+	a.btn[idModeKeep] = a.mk("BUTTON", "", bsAutoRadio|bsPushLike|wsGroup|wsTabStop, idModeKeep)
+	a.btn[idModeRemove] = a.mk("BUTTON", "", bsAutoRadio|bsPushLike, idModeRemove)
+	a.lblSegs = a.mk("STATIC", "", ssLeft|ssNoPrefix, 0)
+	a.lblCaps = a.mk("STATIC", "", ssLeft|ssNoPrefix, 0)
 	sendMsg(a.btn[idModeKeep], bmSetCheck, 1, 0)
 	a.lblFmt = a.mk("STATIC", "", ssLeft|ssNoPrefix, 0)
 	a.cmbFmt = a.mk("COMBOBOX", "", cbsDropList|wsVScroll|wsTabStop, idFormat)
@@ -488,6 +505,7 @@ func (a *App) createControls() {
 	sendMsg(a.pbar, pbmSetRange32, 0, 1000)
 	a.lblStatus = a.mk("STATIC", "", ssLeft|ssNoPrefix|ssEndEllipsis, 0)
 	call(pEnableWindow, a.btn[idCancel], 0)
+	a.applyHeadFonts()
 }
 
 func (a *App) layout(w, h int) {
@@ -520,8 +538,8 @@ func (a *App) layout(w, h int) {
 	// 操作ボタンの行（アイコン。中央にそろえる）。仕様: docs/spec/gui.md#画面の並び
 	y -= S(40)
 	a.layoutControlRow(y, w)
-	y -= S(68)
-	a.rcTL = RECT{int32(m), int32(y), int32(w - m), int32(y + S(64))}
+	y -= S(60)
+	a.rcTL = RECT{int32(m), int32(y), int32(w - m), int32(y + S(56))}
 	y -= S(34)
 	a.rcPos = RECT{int32(m), int32(y), int32(w - m - S(150)), int32(y + S(32))}
 	mv(a.btn[idSmart], w-m-S(140), y+S(5), S(140), S(24))
@@ -536,17 +554,19 @@ func (a *App) layout(w, h int) {
 		bottom = top + S(160)
 	}
 	lw, rw := S(250), S(270)
-	// 区間の欄: 残す / 消す、選択範囲の表示、区間リスト、選択を削除・全クリア
-	mv(a.btn[idModeKeep], m, top, lw/2-S(2), S(24))
-	mv(a.btn[idModeRemove], m+lw/2+S(2), top, lw/2-S(2), S(24))
-	a.rcSel = RECT{int32(m), int32(top + S(28)), int32(m + lw), int32(top + S(28) + S(60))}
-	listTop := top + S(92)
+	// 区間の欄: 見出し、残す / 消す、選択範囲の表示、区間リスト、選択を削除・全クリア
+	mv(a.lblSegs, m, top, lw, S(20))
+	mv(a.btn[idModeKeep], m, top+S(24), lw/2, S(24))
+	mv(a.btn[idModeRemove], m+lw/2, top+S(24), lw-lw/2, S(24))
+	a.rcSel = RECT{int32(m), int32(top + S(54)), int32(m + lw), int32(top + S(54) + S(60))}
+	listTop := top + S(118)
 	mv(a.list, m, listTop, lw, bottom-listTop-S(36))
 	mv(a.btn[idDelSeg], m, bottom-S(30), lw/2-S(2), S(30))
 	mv(a.btn[idClrSeg], m+lw/2+S(2), bottom-S(30), lw/2-S(2), S(30))
 	// 字幕の欄: 検索欄と一覧。仕様: docs/spec/captions.md#字幕の一覧から移動
-	mv(a.edSearch, w-m-rw, top, rw, S(24))
-	mv(a.capList, w-m-rw, top+S(30), rw, bottom-top-S(30))
+	mv(a.lblCaps, w-m-rw, top, rw, S(20))
+	mv(a.edSearch, w-m-rw, top+S(24), rw, S(24))
+	mv(a.capList, w-m-rw, top+S(54), rw, bottom-top-S(54))
 	a.rcPreview = RECT{int32(m + lw + S(8)), int32(top), int32(w - m - rw - S(8)), int32(bottom)}
 	a.invalidate()
 }
@@ -589,7 +609,7 @@ func (a *App) tlGeom() (x0, x1, y0, y1 int) {
 
 func (a *App) tlX(t float64) int {
 	x0, x1, _, _ := a.tlGeom()
-	d := a.info.Duration
+	d := a.s.Info.Duration
 	if d < 0.001 {
 		d = 0.001
 	}
@@ -610,7 +630,7 @@ func (a *App) draw(dc uintptr, w, h int) {
 		call(pSelectObject, dc, a.font)
 		call(pSetTextColor, dc, rgb(170, 170, 170))
 		msg := i18n.T("preview.drop")
-		if a.info != nil {
+		if a.s != nil {
 			if a.ffmpeg == "" {
 				msg = i18n.T("preview.no_ffmpeg")
 			} else {
@@ -622,24 +642,16 @@ func (a *App) draw(dc uintptr, w, h int) {
 	a.drawCaption(dc)
 	a.drawStrip(dc)
 
-	if a.info == nil || len(a.bounds) == 0 {
+	if a.s == nil || len(a.s.Bounds) == 0 {
 		return
 	}
 
 	// 位置表示
 	call(pSelectObject, dc, a.fontBig)
 	call(pSetTextColor, dc, rgb(0, 0, 0))
-	last := a.cur == a.posCount()-1
-	txt := core.FmtTime(a.posT(a.cur))
-	switch {
-	case a.play != nil:
+	txt := a.s.PosText() // 仕様: docs/spec/gui.md#位置の移動すべてキーフレーム単位
+	if a.play != nil {
 		txt = core.FmtTime(a.playT) // 再生中は再生している時刻
-	case last:
-		txt += "   " + i18n.T("pos.end")
-	case a.smart && a.fr != nil:
-		txt += "   " + i18n.T("pos.frame", a.cur+1, a.fr.Len()) + "   " + a.keyOffsetText(a.cur)
-	default:
-		txt += "   " + i18n.T("pos.keyframe", a.cur+1, len(a.info.Keyframes))
 	}
 	drawText(dc, txt, a.rcPos, dtCenter|dtVCenter|dtSingleLine)
 
@@ -648,20 +660,20 @@ func (a *App) draw(dc uintptr, w, h int) {
 	fillRect(dc, x0-1, y0-1, x1+1, y1+1, rgb(190, 190, 190))
 	fillRect(dc, x0, y0, x1, y1, rgb(232, 232, 232))
 	segColor := rgb(156, 199, 255)
-	if a.removeMode {
+	if a.s.Remove {
 		segColor = rgb(255, 150, 150) // 消す区間は赤系。仕様: docs/spec/remove-mode.md#モード
 	}
-	for _, sg := range a.segs {
+	for _, sg := range a.s.Segs {
 		fillRect(dc, a.tlX(a.posT(sg[0])), y0, a.tlX(a.posT(sg[1]))+1, y1, segColor)
 	}
-	ia, ib := a.tlX(a.posT(a.inB)), a.tlX(a.posT(a.outB))
+	ia, ib := a.tlX(a.posT(a.s.In)), a.tlX(a.posT(a.s.Out))
 	fillRect(dc, ia, y0, ib+1, y1, rgb(255, 210, 122))
 	fillRect(dc, ia, y0, ia+S(2), y1, rgb(224, 154, 0))
 	fillRect(dc, ib-S(1), y0, ib+S(1), y1, rgb(224, 154, 0))
 	tick := call(pCreateSolidBrush, rgb(110, 110, 110))
 	lastX := -1
-	for i := 0; i < len(a.bounds)-1; i++ {
-		x := a.tlX(a.bounds[i].T)
+	for i := 0; i < len(a.s.Bounds)-1; i++ {
+		x := a.tlX(a.s.Bounds[i].T)
 		if x == lastX {
 			continue
 		}
@@ -674,80 +686,49 @@ func (a *App) draw(dc uintptr, w, h int) {
 	fillRect(dc, px-S(1), int(a.rcTL.Top)+S(2), px+S(1)+1, int(a.rcTL.Bottom)-S(2), rgb(208, 0, 0))
 	fillRect(dc, px-S(5), int(a.rcTL.Top)+S(2), px+S(6), int(a.rcTL.Top)+S(8), rgb(208, 0, 0))
 
-	// 選択範囲テキスト
+	// 選択範囲の表示（Mac 版と同じ文。控えめな灰色）。仕様: docs/spec/gui.md#範囲と区間
 	call(pSelectObject, dc, a.font)
-	call(pSetTextColor, dc, rgb(0, 0, 0))
-	ta, tb := a.posT(a.inB), a.posT(a.outB)
-	sa, sb := core.FmtTime(ta), core.FmtTime(tb)
-	if a.smart && a.fr != nil {
-		// 開始・終了の横に、直前のキーフレームとのずれを出す。仕様: docs/spec/smart-cut.md#ずれと作り直す範囲の表示
-		sa += "（" + a.keyOffsetText(a.inB) + "）"
-		sb += "（" + a.keyOffsetText(a.outB) + "）"
-	}
-	sel := i18n.T("sel.range", sa, sb, core.FmtTime(tb-ta), core.FmtSize((a.posPkt(a.outB)-a.posPkt(a.inB))*int64(a.info.PSize)))
-	if a.removeMode {
-		// 仕様: docs/spec/remove-mode.md#表示
-		var dur float64
-		var pk int64
-		for _, r := range a.exportRanges() {
-			dur += a.posT(r[1]) - a.posT(r[0])
-			pk += a.posPkt(r[1]) - a.posPkt(r[0])
-		}
-		sel += "    " + i18n.T("sel.remaining", core.FmtTime(dur), core.FmtSize(pk*int64(a.info.PSize)))
-	}
-	if a.smart && a.fr != nil {
-		sel += "    " + a.rebuildText()
-	}
+	call(pSetTextColor, dc, rgb(110, 110, 110))
+	sel := a.s.SelText()
 	drawText(dc, strings.ReplaceAll(sel, "    ", "\n"), a.rcSel, dtWordBreak|dtNoPrefix) // 区間の欄の幅で折り返す
 }
 
 // ------------------------------------------------------------------
 // 操作
 // ------------------------------------------------------------------
-func (a *App) need() bool { return a.info != nil && len(a.bounds) > 0 }
-
 func (a *App) goTo(i int) {
 	if !a.need() {
 		return
 	}
 	a.stopPlay(false) // 再生中なら止めてから動かす。仕様: docs/spec/playback.md#再生と停止
-	if i < 0 {
-		i = 0
-	}
-	if i > a.posCount()-1 {
-		i = a.posCount() - 1
-	}
-	a.cur = i
+	old := a.stripPositions()
+	a.s.GoTo(i) // 端で止まる
+	a.stripMoved(old)
 	a.syncCaptionSel()
 	a.invalidate()
 	call(pSetTimer, a.hwnd, 1, 180, 0) // サムネイル取得をデバウンス
 }
 
 func (a *App) step(d int) {
+	if !a.need() {
+		return
+	}
 	a.stopPlay(false) // 止めた位置を基準に動かす
-	a.goTo(a.cur + d)
+	a.goTo(a.s.Cur + d)
 }
 
 func (a *App) setIn() {
-	if !a.need() {
-		return
+	if a.need() {
+		a.s.SetIn()
+		a.invalidate()
 	}
-	a.inB = a.cur
-	if a.outB <= a.inB {
-		a.outB = a.posCount() - 1
-	}
-	a.invalidate()
 }
 
 func (a *App) setOut() {
-	if !a.need() {
-		return
+	if a.need() {
+		a.s.SetOut()
+		a.invalidate()
 	}
-	a.outB = a.cur
-	if a.inB >= a.outB {
-		a.inB = 0
-	}
-	a.invalidate()
 }
 
 func (a *App) tlMouse(x int) {
@@ -755,20 +736,17 @@ func (a *App) tlMouse(x int) {
 		return
 	}
 	x0, x1, _, _ := a.tlGeom()
-	t := float64(x-x0) / float64(x1-x0) * a.info.Duration
+	t := float64(x-x0) / float64(x1-x0) * a.s.Info.Duration
 	a.goTo(a.nearestPos(t))
 }
 
 func (a *App) refreshList() {
 	sendMsg(a.list, lbResetContent, 0, 0)
-	if a.info == nil {
+	if a.s == nil {
 		return
 	}
-	for n, sg := range a.segs {
-		ta, tb := a.posT(sg[0]), a.posT(sg[1])
-		s := i18n.T("list.item", n+1, core.FmtTime(ta), core.FmtTime(tb), core.FmtTime(tb-ta),
-			core.FmtSize((a.posPkt(sg[1])-a.posPkt(sg[0]))*int64(a.info.PSize)))
-		call(pSendMessageW, a.list, lbAddString, 0, uintptr(unsafe.Pointer(w16(s))))
+	for n := range a.s.Segs {
+		call(pSendMessageW, a.list, lbAddString, 0, uintptr(unsafe.Pointer(w16(a.s.SegText(n)))))
 	}
 	a.invalidate()
 }
@@ -777,19 +755,18 @@ func (a *App) addSeg() {
 	if !a.need() {
 		return
 	}
-	if a.outB <= a.inB {
+	if a.s.AddSeg() != nil {
 		msgBox(a.hwnd, i18n.T("msg.end_before_start"), mbIconWarn)
 		return
 	}
-	a.segs = append(a.segs, [2]int{a.inB, a.outB})
 	a.markDirty()
 	a.refreshList()
 }
 
 func (a *App) delSeg() {
 	i := int(int32(sendMsg(a.list, lbGetCurSel, 0, 0)))
-	if i >= 0 && i < len(a.segs) {
-		a.segs = append(a.segs[:i], a.segs[i+1:]...)
+	if a.s != nil && i >= 0 && i < len(a.s.Segs) {
+		a.s.DelSeg(i)
 		a.markDirty()
 		a.refreshList()
 	}
@@ -831,17 +808,11 @@ func (a *App) openPath(path string) { a.openSource(path, nil) }
 
 // infoText は、開いている録画の形式・長さなどの 1 行の説明を、いまの言語で返す。
 func (a *App) infoText() string {
-	info := a.info
-	fm := "TS(188byte)"
-	if info.PSize == 192 {
-		fm = "M2TS(192byte)"
+	var size int64
+	if st, e := os.Stat(a.s.Info.Path); e == nil {
+		size = st.Size()
 	}
-	sz := int64(0)
-	if st, e := os.Stat(info.Path); e == nil {
-		sz = st.Size()
-	}
-	return i18n.T("info.summary", fm, info.CodecName(), fmt.Sprintf("%X", info.VideoPID), core.FmtTime(info.Duration),
-		len(info.Keyframes), core.FmtSize(sz))
+	return a.s.InfoText(size)
 }
 
 // openSource は録画を開く。開き終わったら after を呼ぶ（プロジェクトの区間と設定を戻すため）。
@@ -851,13 +822,12 @@ func (a *App) openSource(path string, after func()) {
 	}
 	a.stopPlay(false)
 	a.projPath, a.dirty = "", false
-	a.smart, a.fr = false, nil
 	a.setBusy(true)
 	a.cancel.Store(false)
-	a.info, a.bounds, a.segs, a.thumb = nil, nil, nil, nil
+	a.s, a.thumb = nil, nil // 前の録画の区間・プレビューは消す
 	a.stripImgs = map[stripKey]*thumbImg{}
-	a.captions, a.capLoaded = nil, false
 	a.refreshList()
+	a.refreshCaptionList()
 	setText(a.lblFile, filepath.Base(path))
 	setText(a.lblInfo, i18n.T("info.scanning"))
 	a.invalidate()
@@ -879,9 +849,7 @@ func (a *App) openSource(path string, after func()) {
 				}
 				return
 			}
-			a.info = info
-			a.bounds = info.Boundaries()
-			a.cur, a.inB, a.outB = 0, 0, len(a.bounds)-1
+			a.s = editor.New(info) // 先頭にいて、全体を選んだ状態
 			setText(a.lblFile, filepath.Base(path))
 			setText(a.lblInfo, a.infoText())
 			a.updateTitle()
@@ -968,10 +936,10 @@ func (a *App) startThumb() {
 	}
 	a.thumbSeq++
 	seq := a.thumbSeq
-	args := a.frameArgs(a.cur)
+	args := a.frameArgs(a.s.Cur)
 	ph := int(a.rcPreview.Bottom - a.rcPreview.Top)
 	wd := min(max(ph*16/9, 320), 1280)
-	path, ff := a.info.Path, a.ffmpeg
+	path, ff := a.s.Info.Path, a.ffmpeg
 	go func() {
 		// 仕様: docs/spec/bugs/000_preview-aspect-ratio.md
 		img := grab(ff, path, args(path, wd))
@@ -992,8 +960,8 @@ func (a *App) openPlayer() {
 	if !a.need() {
 		return
 	}
-	t := fmt.Sprintf("%.3f", a.posT(a.cur))
-	p := a.info.Path
+	t := fmt.Sprintf("%.3f", a.posT(a.s.Cur))
+	p := a.s.Info.Path
 	pf := os.Getenv("ProgramFiles")
 	if pl := findExe([]string{"ffplay"}, nil); pl != "" {
 		hiddenCmd(nil, pl, "-ss", t, p).Start()
@@ -1068,14 +1036,14 @@ func (a *App) onExport() {
 	}
 	idx := a.exportRanges() // 位置の番号の組（スマートカットならフレーム、そうでなければキーフレームの境界）
 	if len(idx) == 0 {
-		if a.removeMode {
+		if a.s.Remove {
 			msgBox(a.hwnd, i18n.T("msg.nothing_to_export"), mbIconWarn)
 		} else {
 			msgBox(a.hwnd, i18n.T("msg.nothing_to_export_hint"), mbIconWarn)
 		}
 		return
 	}
-	src := a.info.Path
+	src := a.s.Info.Path
 	of := outFormats[a.outFormatIndex()]
 	ext := of.ext
 	if ext == "" {
@@ -1086,12 +1054,6 @@ func (a *App) onExport() {
 	}
 	base := strings.TrimSuffix(filepath.Base(src), filepath.Ext(src))
 	join := sendMsg(a.btn[idRadioJoin], bmGetCheck, 0, 0) == 1
-
-	type job struct {
-		out  string
-		segs [][2]int
-	}
-	var jobs []job
 	initial := filepath.Join(filepath.Dir(src), base+"_cut"+ext)
 	kind := "MPEG-TS"
 	if isMP4(of.id) {
@@ -1101,25 +1063,19 @@ func (a *App) onExport() {
 	if out == "" {
 		return
 	}
-	if len(idx) == 1 || join {
-		jobs = append(jobs, job{out, idx})
-	} else {
-		oe := filepath.Ext(out)
-		stem := strings.TrimSuffix(out, oe)
-		var exist []string
-		for i, r := range idx {
-			o := fmt.Sprintf("%s_%03d%s", stem, i+1, oe)
-			if _, err := os.Stat(o); err == nil {
-				exist = append(exist, filepath.Base(o))
-			}
-			jobs = append(jobs, job{o, [][2]int{r}})
-		}
-		if len(exist) > 0 && msgBox(a.hwnd, i18n.T("msg.overwrite", strings.Join(exist, "\n")), mbYesNo|mbIconWarn) != idYes {
-			return
+	// 書き出すファイル（区間ごとに別なら <名前>_001.<拡張子> …）。Mac 版と同じ決め方。仕様: docs/spec/gui.md#書き出し
+	jobs := editor.PlanJobs(out, idx, join)
+	var exist []string
+	for _, j := range jobs {
+		if _, err := os.Stat(j.Out); err == nil && j.Out != out { // 保存ダイアログで尋ね済みの名前は除く
+			exist = append(exist, filepath.Base(j.Out))
 		}
 	}
+	if len(exist) > 0 && msgBox(a.hwnd, i18n.T("msg.overwrite", strings.Join(exist, "\n")), mbYesNo|mbIconWarn) != idYes {
+		return
+	}
 	for _, j := range jobs {
-		if sameFile(j.out, src) {
+		if sameFile(j.Out, src) {
 			msgBox(a.hwnd, i18n.T("msg.same_as_source"), mbIconError)
 			return
 		}
@@ -1144,36 +1100,35 @@ func (a *App) onExport() {
 		a.setBusy(false)
 		var cj []convJob
 		for _, j := range jobs {
-			cj = append(cj, convJob{j.out, a.timeRanges(j.segs)})
+			cj = append(cj, convJob{j.Out, a.s.TimeRanges(j.Segs)})
 		}
 		a.exportMP4(cj, finish)
 		return
 	}
 	// スマートカット: フレーム単位で書き出す。仕様: docs/spec/smart-cut.md#書き出しの結果
-	if a.smart && a.fr != nil {
+	if a.smartOn() {
 		var sj []smartJob
 		for _, j := range jobs {
-			sj = append(sj, smartJob{j.out, j.segs})
+			sj = append(sj, smartJob{j.Out, j.Segs})
 		}
 		a.smartExport(sj, of.psize, finish)
 		return
 	}
-	info := a.info
-	bounds := a.bounds
+	info := a.s.Info
+	pkts := make([][][2]int64, len(jobs))
+	for n, j := range jobs {
+		pkts[n] = a.s.PktRanges(j.Segs)
+	}
 	go func() {
 		var outs []string
 		var err error
 		for n, j := range jobs {
 			nn := n
 			a.post(func() {
-				setText(a.lblStatus, i18n.T("status.exporting", nn+1, len(jobs), filepath.Base(j.out)))
+				setText(a.lblStatus, i18n.T("status.exporting", nn+1, len(jobs), filepath.Base(j.Out)))
 			})
-			var ranges [][2]int64
-			for _, r := range j.segs {
-				ranges = append(ranges, [2]int64{bounds[r[0]].Pkt, bounds[r[1]].Pkt})
-			}
 			last := -1
-			_, err = core.Export(info, ranges, j.out, of.psize, func(p float64) {
+			_, err = core.Export(info, pkts[nn], j.Out, of.psize, func(p float64) {
 				if v := int(p * 200); v != last {
 					last = v
 					a.post(func() { a.setProgress((float64(nn) + p) / float64(len(jobs))) })
@@ -1182,33 +1137,17 @@ func (a *App) onExport() {
 			if err != nil {
 				break
 			}
-			outs = append(outs, j.out)
+			outs = append(outs, j.Out)
 		}
 		a.post(func() { finish(outs, err) })
 	}()
-}
-
-// exportRanges は、書き出す範囲をキーフレーム境界の番号の組で返す。
-// 区間リストが空なら、いまの選択範囲をリストの代わりに使う。
-// 「消す区間」モードでは、ファイル全体から消す区間を除いた残りを時刻順に返す。
-// 仕様: docs/spec/gui.md#書き出し
-// 仕様: docs/spec/remove-mode.md#書き出し
-func (a *App) exportRanges() [][2]int {
-	list := a.segs
-	if len(list) == 0 && a.outB > a.inB {
-		list = [][2]int{{a.inB, a.outB}}
-	}
-	if a.removeMode {
-		return core.Complement(list, 0, a.posCount()-1)
-	}
-	return list
 }
 
 // setMode は「残す区間」「消す区間」を切り替える。区間があれば、反転するか消すかを確かめる。
 // 仕様: docs/spec/remove-mode.md#モードの切り替え
 func (a *App) syncModeRadios() {
 	k, r := uintptr(1), uintptr(0)
-	if a.removeMode {
+	if a.s != nil && a.s.Remove {
 		k, r = 0, 1
 	}
 	sendMsg(a.btn[idModeKeep], bmSetCheck, k, 0)
@@ -1217,22 +1156,23 @@ func (a *App) syncModeRadios() {
 
 func (a *App) setMode(remove bool) {
 	check := a.syncModeRadios
-	if remove == a.removeMode || a.busy {
+	if a.s == nil || remove == a.s.Remove || a.busy {
 		check()
 		return
 	}
-	if len(a.segs) > 0 && a.need() {
+	how := editor.ModeClear
+	if len(a.s.Segs) > 0 {
 		switch msgBox(a.hwnd, i18n.T("msg.mode_switch"), mbYesNoCancel|mbIconWarn) {
 		case idYes:
-			a.segs = core.Complement(a.segs, 0, a.posCount()-1)
+			how = editor.ModeInvert
 		case idNo:
-			a.segs = nil
+			how = editor.ModeClear
 		default:
 			check()
 			return
 		}
 	}
-	a.removeMode = remove
+	a.s.SetMode(remove, how)
 	check()
 	a.markDirty()
 	// 書き出し方をモードの既定に選び直す（消す区間は結合、残す区間は別ファイル）
@@ -1283,10 +1223,10 @@ func (a *App) onCommand(id int) {
 	case idDelSeg:
 		a.delSeg()
 	case idClrSeg:
-		if len(a.segs) > 0 {
+		if a.s != nil && len(a.s.Segs) > 0 {
+			a.s.Segs = nil
 			a.markDirty()
 		}
-		a.segs = nil
 		a.refreshList()
 	case idRadioSep, idRadioJoin:
 		a.markDirty()
@@ -1304,6 +1244,10 @@ func (a *App) onCommand(id int) {
 		a.saveProject(false)
 	case idMenuSaveAs:
 		a.saveProject(true)
+	case idMenuExport:
+		a.onExport()
+	case idMenuFindCaption:
+		a.focusCaptionSearch()
 	case idMenuExit:
 		call(pPostMessageW, a.hwnd, wmClose, 0, 0)
 	case idMenuLangJa:
@@ -1321,20 +1265,52 @@ func (a *App) onCommand(id int) {
 
 func keyDown(vk int) bool { return int16(call(pGetKeyState, uintptr(vk))) < 0 }
 
-func (a *App) onKey(vk uintptr) {
-	// 仕様: docs/spec/gui.md#メニュー
+// preKey は、キーが押されたとき、フォーカスのある部品（区間リスト・ボタンなど）より先にショートカットを処理する
+// （どこをクリックしたあとでも、同じキーで操作できるように。Mac 版と同じ）。使ったら true。
+// 字幕の検索欄に入力している間は、文字の入力を優先し、Ctrl のショートカットと Esc（検索欄から抜ける）だけを処理する。
+// 仕様: docs/spec/gui.md#キーボードショートカット
+func (a *App) preKey(target, vk uintptr) bool {
+	if !a.ready || (target != a.hwnd && call(pIsChild, a.hwnd, target) == 0) {
+		return false // ダイアログなど、メインのウィンドウの外
+	}
+	if call(pGetFocus) == a.edSearch {
+		if vk == 0x1B { // Esc: 検索欄から抜ける
+			call(pSetFocus, a.hwnd)
+			return true
+		}
+		if keyDown(vkControl) && (vk == 'O' || vk == 'S' || vk == 'E' || vk == 'F') {
+			return a.onKey(vk)
+		}
+		return false
+	}
+	return a.onKey(vk)
+}
+
+// onKey は、キーボードショートカットを処理する。使ったら true。
+// 仕様: docs/spec/gui.md#キーボードショートカット
+func (a *App) onKey(vk uintptr) bool {
 	if keyDown(vkControl) {
 		switch vk {
 		case 'O':
-			a.onOpen()
+			if keyDown(vkShift) {
+				a.onOpenProject()
+			} else {
+				a.onOpen()
+			}
 		case 'S':
 			a.saveProject(keyDown(vkShift))
+		case 'E': // 書き出し
+			a.onExport()
+		case 'F': // 字幕の検索欄へ
+			a.focusCaptionSearch()
 		case 0x25: // Ctrl+←: 前のキーフレーム（スマートカットのとき）。仕様: docs/spec/smart-cut.md#有効化と位置の指定
 			a.jumpKey(-1)
 		case 0x27:
 			a.jumpKey(1)
+		default:
+			return false
 		}
-		return
+		return true
 	}
 	n := 1
 	if keyDown(0x10) {
@@ -1357,7 +1333,33 @@ func (a *App) onKey(vk uintptr) {
 		a.addSeg()
 	case 0x20: // スペース: 再生 / 停止。仕様: docs/spec/playback.md#再生と停止
 		a.togglePlay()
+	case 0x26: // ↑: 前の字幕へ。仕様: docs/spec/captions.md#字幕の一覧から移動
+		a.stepCaption(-1)
+	case 0x28: // ↓: 次の字幕へ
+		a.stepCaption(1)
+	case 0x2E: // Delete: 区間リストで選んでいる区間を消す
+		a.delSeg()
+	default:
+		return false
 	}
+	return true
+}
+
+// stepCaption は、前（dir < 0）/ 次（dir > 0）の字幕の位置へ移る。
+func (a *App) stepCaption(dir int) {
+	if !a.need() {
+		return
+	}
+	a.stopPlay(false) // 止めた位置を基準に動かす
+	if a.s.StepCaption(dir) {
+		a.goTo(a.s.Cur)
+	}
+}
+
+// focusCaptionSearch は、字幕の検索欄に移り、入っている文字を選ぶ（すぐに打ち直せるように）。
+func (a *App) focusCaptionSearch() {
+	call(pSetFocus, a.edSearch)
+	sendMsg(a.edSearch, 0x00B1 /* EM_SETSEL */, 0, ^uintptr(0))
 }
 
 func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
@@ -1388,6 +1390,13 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 		rc := (*RECT)(unsafe.Pointer(lp))
 		call(pSetWindowPos, hwnd, 0, uintptr(rc.Left), uintptr(rc.Top), uintptr(rc.Right-rc.Left), uintptr(rc.Bottom-rc.Top), 0x14)
 		return 0
+	case wmCtlColorStatic:
+		// ファイルの情報の行は、Mac 版と同じく控えめな灰色にする
+		if lp == a.lblInfo {
+			call(pSetTextColor, wp, rgb(110, 110, 110))
+			call(pSetBkMode, wp, 1)
+			return call(pGetSysColorBrush, colorBtnFace)
+		}
 	case wmCommand:
 		id := int(wp & 0xFFFF)
 		if wp>>16 == enChange && id == idCapSearch {
@@ -1442,6 +1451,10 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 	case wmTimer:
 		if wp == playTimerID {
 			a.onPlayTimer()
+			return 0
+		}
+		if wp == stripAnimTimer {
+			a.onStripAnim()
 			return 0
 		}
 		if wp == 1 {
@@ -1542,6 +1555,9 @@ func main() {
 
 	var m MSG
 	for call(pGetMessageW, uintptr(unsafe.Pointer(&m)), 0, 0, 0) != 0 {
+		if m.Message == wmKeyDown && a.preKey(m.Hwnd, m.WParam) {
+			continue // ショートカットとして使った（フォーカスのある部品には渡さない）
+		}
 		call(pTranslateMessage, uintptr(unsafe.Pointer(&m)))
 		call(pDispatchMessageW, uintptr(unsafe.Pointer(&m)))
 	}

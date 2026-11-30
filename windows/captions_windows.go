@@ -6,11 +6,9 @@ package main
 import (
 	"github.com/yuki-untitled/kittoku/core/captions"
 	"math"
-	"strings"
 	"syscall"
 	"unsafe"
 
-	"github.com/yuki-untitled/kittoku/core"
 	"github.com/yuki-untitled/kittoku/i18n"
 	"github.com/yuki-untitled/kittoku/internal/editor"
 )
@@ -34,10 +32,12 @@ func getText(h uintptr) string {
 }
 
 const (
-	lbsNotify    = 0x0001
-	enChange     = 0x0300
-	lbnSelChange = 1
-	esAutoHScrl  = 0x0080
+	lbGetItemHeight = 0x01A1
+	lbSetTopIndex   = 0x0197
+	lbsNotify       = 0x0001
+	enChange        = 0x0300
+	lbnSelChange    = 1
+	esAutoHScrl     = 0x0080
 )
 
 // createCaptionControls は、字幕の欄（検索欄と一覧）を作る。
@@ -54,19 +54,19 @@ func (a *App) applyCaptionTexts() {
 // loadCaptions は、開いた録画の字幕を裏で読む（ファイルを開く時間を延ばさないため）。
 // 仕様: docs/spec/captions.md#制約関連機能
 func (a *App) loadCaptions() {
-	info := a.info
-	a.captions, a.capLoaded = nil, false
+	s := a.s
+	s.Captions, s.CaptionsLoaded = nil, false
 	a.refreshCaptionList()
 	go func() {
-		cs, err := captions.ReadCaptions(info, nil)
+		cs, err := captions.ReadCaptions(s.Info, nil)
 		a.post(func() {
-			if a.info != info {
+			if a.s != s {
 				return // 読んでいる間に別のファイルを開いた
 			}
 			if err == nil {
-				a.captions = cs
+				s.Captions = cs
 			}
-			a.capLoaded = true
+			s.CaptionsLoaded = true
 			a.refreshCaptionList()
 			a.invalidate()
 		})
@@ -77,27 +77,19 @@ func (a *App) loadCaptions() {
 func (a *App) refreshCaptionList() {
 	sendMsg(a.capList, lbResetContent, 0, 0)
 	a.capRows = nil
-	if a.info == nil {
+	if a.s == nil {
 		return
 	}
-	if a.capLoaded && len(a.captions) == 0 {
+	if a.s.CaptionsLoaded && len(a.s.Captions) == 0 {
 		call(pSendMessageW, a.capList, lbAddString, 0, uintptr(unsafe.Pointer(w16(i18n.T("captions.none")))))
 		return
 	}
-	q := strings.TrimSpace(captions.FoldForSearch(getText(a.edSearch)))
-	for i, c := range a.captions {
-		if q != "" && !containsFold(c.Text, q) {
-			continue
-		}
-		a.capRows = append(a.capRows, i)
-		line := core.FmtTime(c.Start) + "  " + strings.ReplaceAll(c.Text, "\n", " ")
-		call(pSendMessageW, a.capList, lbAddString, 0, uintptr(unsafe.Pointer(w16(line))))
+	// 検索と一覧の行は Mac 版と同じ（editor）。仕様: docs/spec/captions.md#字幕の一覧から移動
+	a.capRows = a.s.FilterCaptions(getText(a.edSearch))
+	for _, i := range a.capRows {
+		call(pSendMessageW, a.capList, lbAddString, 0, uintptr(unsafe.Pointer(w16(a.s.CaptionLine(i)))))
 	}
 	a.syncCaptionSel()
-}
-
-func containsFold(text, foldedQuery string) bool {
-	return strings.Contains(captions.FoldForSearch(text), foldedQuery)
 }
 
 // syncCaptionSel は、現在位置の字幕を一覧で選んだ状態にする（強調）。選び直しの通知は来ないので移動はしない。
@@ -111,6 +103,15 @@ func (a *App) syncCaptionSel() {
 		}
 	}
 	sendMsg(a.capList, lbSetCurSel, uintptr(row), 0)
+	if row >= 0 { // 上下中央に来るように、一覧の先頭の行を決める（Mac 版と同じ）
+		ih := int(sendMsg(a.capList, lbGetItemHeight, 0, 0))
+		var rc RECT
+		call(pGetClientRect, a.capList, uintptr(unsafe.Pointer(&rc)))
+		if ih > 0 {
+			sendMsg(a.capList, lbSetTopIndex, uintptr(max(0, row-int(rc.Bottom)/ih/2)), 0)
+		}
+	}
+	a.capShown = cur
 }
 
 // onCaptionSelect は、一覧の字幕を選んだとき、その字幕の表示中の位置（editor.CaptionPos）へ移る。
@@ -120,7 +121,7 @@ func (a *App) onCaptionSelect() {
 	if r < 0 || r >= len(a.capRows) || !a.need() {
 		return
 	}
-	a.goTo(editor.CaptionPos(a.captions[a.capRows[r]], a.posCount(), a.posT, a.nearestPos))
+	a.goTo(editor.CaptionPos(a.s.Captions[a.capRows[r]], a.s.PosCount(), a.s.PosT, a.s.NearestPos))
 }
 
 // captionIndex は、現在位置の時刻に表示されている字幕の番号（無ければ -1）。
@@ -128,7 +129,7 @@ func (a *App) captionIndex() int {
 	if !a.need() {
 		return -1
 	}
-	return captions.CaptionAt(a.captions, a.displayT()) // 再生中は再生している時刻の字幕
+	return captions.CaptionAt(a.s.Captions, a.displayT()) // 再生中は再生している時刻の字幕
 }
 
 // drawCaption は、現在位置の字幕を、テレビと同じ見た目（位置・大きさ・色・背景・ルビ・外字の絵）でプレビューに重ねる。
@@ -136,10 +137,10 @@ func (a *App) captionIndex() int {
 // 仕様: docs/spec/captions.md#プレビューに重ねる
 func (a *App) drawCaption(dc uintptr) {
 	i := a.captionIndex()
-	if !a.showCaptions || i < 0 || a.captions[i].Screen == nil {
+	if !a.showCaptions || i < 0 || a.s.Captions[i].Screen == nil {
 		return
 	}
-	sc := a.captions[i].Screen
+	sc := a.s.Captions[i].Screen
 	v := a.videoRect()
 	sx := float64(v.Right-v.Left) / float64(sc.PlaneW)
 	sy := float64(v.Bottom-v.Top) / float64(sc.PlaneH)

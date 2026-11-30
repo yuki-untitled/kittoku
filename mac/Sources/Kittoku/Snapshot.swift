@@ -55,13 +55,16 @@ enum Snapshot {
             m.startPlayback()
             // 再生中の一覧の動き（0.1 秒ごとの、中央の位置 + ずらす量）。滑らかなら少しずつ増え続ける
             var slide: [String] = []
+            var caps: [Int] = [] // 字幕の欄で強調している字幕の番号の移り変わり
             while Date().timeIntervalSince(wall) < dur {
                 try? await Task.sleep(for: .milliseconds(100))
                 if let c = m.strip.dropFirst(m.strip.count / 2).first {
                     slide.append(String(format: "%.2f", Double(c) + m.stripFrac))
                 }
+                if caps.last != m.captionIdx { caps.append(m.captionIdx) }
             }
             print("slide=" + slide.joined(separator: " "))
+            print("captions=" + caps.map(String.init).joined(separator: " → "))
             let clock = m.playT
             // 再生中のサムネイル一覧（中央の位置と、取得済みの枚数）
             print("strip before=\(strip0) during=\(m.strip) loaded=\(m.strip.filter { $0 >= 0 && m.thumb($0) != nil }.count)/\(m.strip.filter { $0 >= 0 }.count)")

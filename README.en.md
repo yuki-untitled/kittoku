@@ -62,10 +62,14 @@ If it is easier to pick the parts you do not want, such as commercials, switch t
 | Shift + ← / → | 10 keyframes back / forward |
 | Home / End (fn + ← / → on the Mac) | Start / end of the file |
 | Space | Play / stop |
+| ↑ / ↓ | Previous / next subtitle |
 | I / O | Set start / end |
 | A | Add segment |
-| Ctrl+O (⌘O on the Mac) | Open a file |
-| Ctrl+S / Ctrl+Shift+S (⌘S / ⌘⇧S on the Mac) | Save project / Save project as |
+| Delete (delete on the Mac) | Remove the selected segment |
+| Ctrl+O / Ctrl+Shift+O (⌘ on the Mac) | Open a file / Open project |
+| Ctrl+S / Ctrl+Shift+S (⌘ on the Mac) | Save project / Save project as |
+| Ctrl+E (⌘E on the Mac) | Export |
+| Ctrl+F (⌘F on the Mac) | Find subtitle (Esc to leave) |
 
 You can save your segments and settings as a project (`.ktk`) from the "File" menu. Open the project later (or drop it onto the window) to pick up where you left off, with the same source file, segments and settings. Projects are JSON, so you can read them in a text editor.
 

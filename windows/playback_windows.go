@@ -87,15 +87,15 @@ type player struct {
 
 // startPlay は、現在位置の時刻から映像と音声を再生する。
 func (a *App) startPlay() {
-	if a.play != nil || !a.need() || a.ffmpeg == "" || a.busy || a.cur >= a.posCount()-1 {
+	if a.play != nil || !a.need() || a.ffmpeg == "" || a.busy || a.s.Cur >= a.posCount()-1 {
 		return
 	}
-	t := a.posT(a.cur)
+	t := a.posT(a.s.Cur)
 	h := 540
 	w := int(float64(h)*a.videoAspect()) / 2 * 2
 	p := &player{start: t, wall: time.Now(), slots: make(chan struct{}, 8), done: make(chan struct{})}
-	p.video = hiddenCmd(nil, a.ffmpeg, editor.PlayVideoArgs(a.info.Path, t, w, h)...)
-	p.audio = hiddenCmd(nil, a.ffmpeg, editor.PlayAudioArgs(a.info.Path, t)...)
+	p.video = hiddenCmd(nil, a.ffmpeg, editor.PlayVideoArgs(a.s.Info.Path, t, w, h)...)
+	p.audio = hiddenCmd(nil, a.ffmpeg, editor.PlayAudioArgs(a.s.Info.Path, t)...)
 	vout, err1 := p.video.StdoutPipe()
 	aout, err2 := p.audio.StdoutPipe()
 	if err1 != nil || err2 != nil || p.video.Start() != nil {
@@ -109,7 +109,7 @@ func (a *App) startPlay() {
 	}
 	a.play = p
 	a.playT = t
-	a.playStripC = a.cur
+	a.playStripC = a.s.Cur
 	go p.readVideo(vout, w, h)
 	if !p.noAudio {
 		go p.readAudio(aout)
@@ -270,6 +270,9 @@ func (a *App) onPlayTimer() {
 		a.thumb = img
 	}
 	a.playT = t
+	if a.captionIndex() != a.capShown { // 字幕が変わったら、字幕の欄も合わせる。仕様: docs/spec/captions.md#字幕の一覧から移動
+		a.syncCaptionSel()
+	}
 	if c := a.stripCenter(); c != a.playStripC { // キーフレームを越えたら、一覧を進めて取得する
 		a.playStripC = c
 		a.startStrip()
@@ -293,9 +296,9 @@ func (a *App) stopPlay(atEnd bool) {
 	a.play = nil
 	call(pKillTimer, a.hwnd, playTimerID)
 	if atEnd {
-		a.cur = a.posCount() - 1
+		a.s.GoTo(a.s.End())
 	} else {
-		a.cur = a.nearestPos(t)
+		a.s.GoTo(a.s.NearestPos(t))
 	}
 	a.updatePlayButton()
 	a.syncCaptionSel()
@@ -316,7 +319,7 @@ func (a *App) displayT() float64 {
 	if a.play != nil {
 		return a.playT
 	}
-	return a.posT(a.cur)
+	return a.posT(a.s.Cur)
 }
 
 // updatePlayButton は、再生ボタンの絵（再生 / 停止）と、押せるかを合わせる。

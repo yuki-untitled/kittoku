@@ -169,6 +169,49 @@ func MPEG2Samples(t *testing.T) []sampletest.Sample {
 	})
 }
 
+var (
+	avchdOnce sync.Once
+	avchdFx   string
+	avchdErr  string
+)
+
+// AVCHDFixture は、AVCHD とほぼ同じ形式（H.264 High・1080i トップファースト・IDR は 0.5 秒ごと・B 2 枚・AC-3・
+// 192 バイトのパケット・PID 0x1011 / 0x1100）の、6 秒の TS を作る（tools/mkavchd.sh と同じ作り方を小さくしたもの）。
+// 仕様: docs/spec/smart-cut.md#受入基準（受入基準 11）
+func AVCHDFixture(t *testing.T) string {
+	t.Helper()
+	if !FFmpegAvailable() {
+		if os.Getenv("KITTOKU_REQUIRE_FFMPEG") == "1" {
+			t.Fatal("ffmpeg / ffprobe が見つかりません（KITTOKU_REQUIRE_FFMPEG=1）")
+		}
+		t.Skip("ffmpeg / ffprobe が無いため skip")
+	}
+	avchdOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "kittoku-avchd-")
+		if err != nil {
+			avchdErr = err.Error()
+			return
+		}
+		p := filepath.Join(dir, "avchd.mts")
+		out, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=960x540:rate=60000/1001",
+			"-f", "lavfi", "-i", "sine=f=440:sample_rate=48000", "-t", "6",
+			"-filter_complex", "[0:v]tinterlace=mode=interleave_top,setfield=tff,setsar=1[v]", "-map", "[v]", "-map", "1:a",
+			"-c:v", "libx264", "-preset", "faster", "-profile:v", "high", "-level", "4.0", "-pix_fmt", "yuv420p",
+			"-flags", "+ilme+ildct", "-x264-params", "interlaced=1:tff=1:keyint=15:min-keyint=15:bframes=2:scenecut=0",
+			"-b:v", "6M", "-maxrate", "12M", "-bufsize", "6M", "-c:a", "ac3", "-b:a", "192k",
+			"-streamid", "0:0x1011", "-streamid", "1:0x1100", "-mpegts_m2ts_mode", "1", "-f", "mpegts", p).CombinedOutput()
+		if err != nil {
+			avchdErr = err.Error() + string(out)
+			return
+		}
+		avchdFx = p
+	})
+	if avchdFx == "" {
+		t.Fatalf("テスト用の AVCHD 風の TS を作れない: %s", avchdErr)
+	}
+	return avchdFx
+}
+
 // Cleanup は、合成した TS を消す（各 package の TestMain の最後に呼ぶ）。
 func Cleanup() {
 	if fx != nil {
@@ -176,5 +219,8 @@ func Cleanup() {
 	}
 	if smartFx != "" {
 		os.RemoveAll(filepath.Dir(smartFx))
+	}
+	if avchdFx != "" {
+		os.RemoveAll(filepath.Dir(avchdFx))
 	}
 }

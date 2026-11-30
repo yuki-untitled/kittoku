@@ -36,12 +36,17 @@ struct KittokuApp: App {
                     .keyboardShortcut("s").disabled(!model.isOpen || model.busy)
                 Button(menuLabel("menu.save_as")) { model.saveProject(as: true) }
                     .keyboardShortcut("s", modifiers: [.command, .shift]).disabled(!model.isOpen || model.busy)
+                Divider()
+                Button(menuLabel("menu.export")) { model.export() }
+                    .keyboardShortcut("e").disabled(!model.isOpen || model.busy)
             }
             CommandGroup(after: .sidebar) {
                 Button(model.t("menu.player")) { model.openExternalPlayer() }.disabled(!model.isOpen)
                 Divider()
                 Toggle(model.t("menu.captions").replacingOccurrences(of: "(&C)", with: "").replacingOccurrences(of: "&", with: ""),
                        isOn: Binding(get: { model.showCaptions }, set: { _ in model.toggleCaptions() }))
+                Button(menuLabel("menu.find_caption")) { model.focusCaptionSearch() }
+                    .keyboardShortcut("f").disabled(!model.isOpen)
                 Toggle(model.t("menu.thumbs").replacingOccurrences(of: "(&T)", with: "").replacingOccurrences(of: "&", with: ""),
                        isOn: Binding(get: { model.showThumbs }, set: { _ in model.toggleThumbs() }))
             }
@@ -150,8 +155,14 @@ enum KeyHandler {
         guard monitor == nil else { return }
         // ホイール・横スワイプは、サムネイル一覧とタイムラインの上だけで受ける（AppModel.installScrollMonitor）
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
-            // 文字を入力している欄（保存ダイアログなど）には渡す
-            if let r = e.window?.firstResponder, r is NSTextView { return e }
+            // 文字を入力している欄（字幕の検索欄・保存ダイアログなど）には渡す。Esc で検索欄から抜ける
+            if let r = e.window?.firstResponder, r is NSTextView {
+                if e.keyCode == 53, e.window?.identifier?.rawValue.contains("main") ?? false {
+                    e.window?.makeFirstResponder(nil)
+                    return nil
+                }
+                return e
+            }
             guard e.window?.identifier?.rawValue.contains("main") ?? true, m.isOpen else { return e }
             let f = e.modifierFlags.intersection(.deviceIndependentFlagsMask)
             let shift = f.contains(.shift), cmd = f.contains(.command)
@@ -165,6 +176,18 @@ enum KeyHandler {
             case 49: // スペース: 再生 / 停止。仕様: docs/spec/playback.md#再生と停止
                 if cmd { return e }
                 m.togglePlay()
+                return nil
+            case 126: // ↑: 前の字幕へ。仕様: docs/spec/captions.md#字幕の一覧から移動
+                if cmd { return e }
+                m.stepCaption(-1)
+                return nil
+            case 125: // ↓: 次の字幕へ
+                if cmd { return e }
+                m.stepCaption(1)
+                return nil
+            case 51, 117: // delete / 前方削除: 区間リストで選んでいる区間を消す
+                if cmd { return e }
+                m.delSeg()
                 return nil
             case 115: // Home
                 m.goTo(0)

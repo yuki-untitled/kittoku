@@ -106,11 +106,11 @@ func (a *App) onFormatChange() {
 	if isMP4(id) && a.ffmpeg == "" {
 		msgBox(a.hwnd, i18n.T("err.no_ffmpeg_convert"), mbIconWarn)
 		sendMsg(a.cmbFmt, cbSetCurSel, 0, 0)
-	} else if id == "mp4-remux" && a.info != nil {
+	} else if id == "mp4-remux" && a.s != nil {
 		reason := ""
-		if err := convert.CanRemux(a.info); err != nil {
+		if err := convert.CanRemux(a.s.Info); err != nil {
 			reason = err.Error()
-		} else if a.smart {
+		} else if a.smartOn() {
 			reason = i18n.T("msg.smart_no_remux")
 		}
 		if reason != "" {
@@ -137,8 +137,8 @@ type convJob struct {
 
 // exportMP4 は、目安と警告を出して確かめてから、MP4 に書き出す。
 func (a *App) exportMP4(jobs []convJob, finish func(outs []string, err error)) {
-	info, opt := a.info, a.convertOptions()
-	if a.smart && opt.Remux {
+	info, opt := a.s.Info, a.convertOptions()
+	if a.smartOn() && opt.Remux {
 		msgBox(a.hwnd, i18n.T("msg.smart_no_remux"), mbIconWarn)
 		return
 	}
@@ -230,13 +230,4 @@ func (a *App) runConvert(ctx context.Context, cancel func(), info *core.TSInfo, 
 			msgBox(a.hwnd, i18n.T("msg.captions_gaiji", gaiji), mbIconInfo)
 		}
 	})
-}
-
-// timeRanges は、位置の番号の組を、時刻の区間に直す。
-func (a *App) timeRanges(idx [][2]int) []core.TimeRange {
-	var out []core.TimeRange
-	for _, r := range idx {
-		out = append(out, core.TimeRange{Start: a.posT(r[0]), End: a.posT(r[1])})
-	}
-	return out
 }

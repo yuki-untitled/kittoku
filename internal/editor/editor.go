@@ -43,14 +43,15 @@ func New(info *core.TSInfo) *Session {
 	return &Session{Info: info, Bounds: b, Out: len(b) - 1, Side: 3}
 }
 
-func (s *Session) smartOn() bool { return s.Smart && s.Frames != nil }
+// SmartOn は、スマートカットがオンで、フレームの一覧も読んであるか（位置がフレームの番号になっているか）。
+func (s *Session) SmartOn() bool { return s.Smart && s.Frames != nil }
 
 // End は、末尾の位置の番号。
 func (s *Session) End() int { return s.PosCount() - 1 }
 
 // PosCount は、位置の数。
 func (s *Session) PosCount() int {
-	if s.smartOn() {
+	if s.SmartOn() {
 		return s.Frames.Len() + 1
 	}
 	return len(s.Bounds)
@@ -58,7 +59,7 @@ func (s *Session) PosCount() int {
 
 // PosT は、位置 i の時刻（秒）。
 func (s *Session) PosT(i int) float64 {
-	if s.smartOn() {
+	if s.SmartOn() {
 		return s.Frames.Time(i)
 	}
 	return s.Bounds[i].T
@@ -66,7 +67,7 @@ func (s *Session) PosT(i int) float64 {
 
 // PosPkt は、位置 i のおおよそのパケット番号（大きさの見積もりに使う）。
 func (s *Session) PosPkt(i int) int64 {
-	if s.smartOn() {
+	if s.SmartOn() {
 		if i >= s.Frames.Len() {
 			return s.Info.Total
 		}
@@ -79,7 +80,7 @@ func (s *Session) PosPkt(i int) int64 {
 
 // NearestPos は、時刻 t に最も近い位置。
 func (s *Session) NearestPos(t float64) int {
-	if s.smartOn() {
+	if s.SmartOn() {
 		return s.Frames.Nearest(t)
 	}
 	k := sort.Search(len(s.Bounds), func(i int) bool { return s.Bounds[i].T >= t })
@@ -96,7 +97,7 @@ func (s *Session) GoTo(i int) { s.Cur = min(max(i, 0), s.End()) }
 // JumpKey は、スマートカットのとき、前（dir < 0）/ 次（dir > 0）のキーフレームへ移る。オフなら 1 つ動く。
 // 仕様: docs/spec/smart-cut.md#有効化と位置の指定
 func (s *Session) JumpKey(dir int) {
-	if !s.smartOn() {
+	if !s.SmartOn() {
 		s.GoTo(s.Cur + dir)
 		return
 	}
@@ -277,7 +278,7 @@ func (s *Session) StripPositions() []int {
 // 仕様: docs/spec/playback.md#再生と停止
 func (s *Session) PlayStrip(t float64) Slide {
 	c := PosAtOrBefore(s.PosCount(), s.PosT, t)
-	if s.smartOn() {
+	if s.SmartOn() {
 		c = s.Frames.KeyAtOrBefore(c)
 	}
 	prev, next := s.stripNav()
@@ -288,7 +289,7 @@ func (s *Session) PlayStrip(t float64) Slide {
 func (s *Session) stripNav() (prev, next func(int) int) {
 	prev = func(i int) int { return i - 1 } // キーフレームの境界の番号は、そのままキーフレームの順
 	next = func(i int) int { return i + 1 }
-	if s.smartOn() {
+	if s.SmartOn() {
 		prev = func(i int) int {
 			if i <= 0 {
 				return -1
@@ -306,7 +307,7 @@ func (s *Session) stripNav() (prev, next func(int) int) {
 // FrameArgs は、位置 i の静止画を幅 wd で取り出す ffmpeg の引数。
 // 仕様: docs/spec/preview.md#現在位置のプレビュー
 func (s *Session) FrameArgs(i, wd int) []string {
-	if s.smartOn() {
+	if s.SmartOn() {
 		d := min(i, s.Frames.Len()-1) // 末尾では最後のフレーム
 		return PreviewFrameArgs(s.Info.Path, s.Frames.Time(d), s.Frames.Disp[d].PTS%(1<<33), wd)
 	}
@@ -326,7 +327,7 @@ func (s *Session) PosText() string {
 	switch {
 	case s.Cur == s.End():
 		txt += "   " + i18n.T("pos.end")
-	case s.smartOn():
+	case s.SmartOn():
 		txt += "   " + i18n.T("pos.frame", s.Cur+1, s.Frames.Len()) + "   " + s.KeyOffsetText(s.Cur)
 	default:
 		txt += "   " + i18n.T("pos.keyframe", s.Cur+1, len(s.Info.Keyframes))
@@ -353,7 +354,7 @@ func (s *Session) SegText(n int) string {
 
 // RebuildText は、スマートカットで作り直す部分の合計の長さと割合（オフなら ""）。
 func (s *Session) RebuildText() string {
-	if !s.smartOn() {
+	if !s.SmartOn() {
 		return ""
 	}
 	var n, total int
@@ -403,7 +404,7 @@ func PlanJobs(out string, ranges [][2]int, join bool) []Job {
 // Project は、いまの状態をプロジェクトにする（出力の設定は呼ぶ側で入れる）。
 // 仕様: docs/spec/project-file.md#保存する内容
 func (s *Session) Project() *project.Project {
-	p := &project.Project{Mode: project.ModeKeep, Smart: s.smartOn()}
+	p := &project.Project{Mode: project.ModeKeep, Smart: s.SmartOn()}
 	if s.Remove {
 		p.Mode = project.ModeRemove
 	}
@@ -455,7 +456,7 @@ func (s *Session) PktRanges(idx [][2]int) [][2]int64 {
 func (s *Session) SelText() string {
 	ta, tb := s.PosT(s.In), s.PosT(s.Out)
 	sa, sb := core.FmtTime(ta), core.FmtTime(tb)
-	if s.smartOn() {
+	if s.SmartOn() {
 		// 仕様: docs/spec/smart-cut.md#ずれと作り直す範囲の表示
 		sa += "（" + s.KeyOffsetText(s.In) + "）"
 		sb += "（" + s.KeyOffsetText(s.Out) + "）"
@@ -506,6 +507,27 @@ func (s *Session) GoToCaption(i int) {
 	if i >= 0 && i < len(s.Captions) {
 		s.GoTo(CaptionPos(s.Captions[i], s.PosCount(), s.PosT, s.NearestPos))
 	}
+}
+
+// StepCaption は、↑（dir < 0）/ ↓（dir > 0）で、前 / 次の字幕の位置（CaptionPos）へ移る。移れたら true。
+// ↓ は、いまの時刻より後に始まる最初の字幕へ。↑ は、いまの字幕の始まりにいればその 1 つ前の字幕へ、
+// 字幕の途中や字幕の無い所にいれば、直前に始まった字幕の始まりへ（動画プレーヤーの「前へ」と同じ）。
+// 仕様: docs/spec/captions.md#字幕の一覧から移動
+func (s *Session) StepCaption(dir int) bool {
+	t := s.PosT(s.Cur)
+	k := sort.Search(len(s.Captions), func(i int) bool { return s.Captions[i].Start > t }) - 1 // t 以前に始まった最後の字幕
+	target := k + 1
+	if dir < 0 {
+		target = k
+		if k >= 0 && CaptionPos(s.Captions[k], s.PosCount(), s.PosT, s.NearestPos) == s.Cur {
+			target = k - 1
+		}
+	}
+	if target < 0 || target >= len(s.Captions) {
+		return false
+	}
+	s.GoToCaption(target)
+	return true
 }
 
 // CaptionPos は、字幕 c を選んだときに移る位置。開始時刻以降で最初の位置が、その字幕の表示中

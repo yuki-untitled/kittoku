@@ -214,12 +214,15 @@ struct SegmentPanel: View {
 /// 仕様: docs/spec/captions.md#字幕の一覧から移動
 struct CaptionList: View {
     @Environment(AppModel.self) private var m
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         @Bindable var m = m
         VStack(alignment: .leading, spacing: 6) {
             Text(m.t("tab.captions")).font(.headline)
             TextField(m.t("captions.search"), text: $m.captionQuery).textFieldStyle(.roundedBorder)
+                .focused($searchFocused)
+                .onChange(of: m.focusSearchRequest) { _, _ in searchFocused = true }
             ScrollViewReader { proxy in
                 List(m.captionItems) { c in
                     Text(c.text).lineLimit(1).monospacedDigit()
@@ -292,7 +295,7 @@ struct ThumbStrip: View {
                         cell(k: k, pos: p).frame(width: cw, height: h)
                     }
                 }
-                .offset(x: x0 - m.stripFrac * (cw + gap))
+                .offset(x: x0 + (m.stripShift + m.scrollPartial - m.stripFrac) * (cw + gap)) // 位置を動かしたとき・スワイプ中・再生中に滑らかに流す
                 .frame(width: geo.size.width, height: h, alignment: .leading)
                 .clipped()
                 .onAppear { m.setStripLayout(width: geo.size.width, height: h, gap: gap) }

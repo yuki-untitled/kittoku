@@ -52,6 +52,8 @@ func (a *App) createMenu() {
 	add(file, mfString, idMenuSave, i18n.T("menu.save"))
 	add(file, mfString, idMenuSaveAs, i18n.T("menu.save_as"))
 	call(pAppendMenuW, file, mfSeparator, 0, 0)
+	add(file, mfString, idMenuExport, i18n.T("menu.export"))
+	call(pAppendMenuW, file, mfSeparator, 0, 0)
 	add(file, mfString, idMenuExit, i18n.T("menu.exit"))
 
 	lang := call(pCreatePopupMenu)
@@ -66,16 +68,17 @@ func (a *App) createMenu() {
 	view := call(pCreatePopupMenu)
 	add(view, mfString, idMenuPlayer, i18n.T("menu.player")) // 仕様: docs/spec/gui.md#外部プレーヤーで確認
 	call(pAppendMenuW, view, mfSeparator, 0, 0)
-	thumbs := uintptr(mfString)
-	if a.showThumbs {
-		thumbs |= mfChecked
-	}
-	add(view, thumbs, idMenuThumbs, i18n.T("menu.thumbs"))
 	caps := uintptr(mfString)
 	if a.showCaptions {
 		caps |= mfChecked
 	}
 	add(view, caps, idMenuCaptions, i18n.T("menu.captions"))
+	add(view, mfString, idMenuFindCaption, i18n.T("menu.find_caption"))
+	thumbs := uintptr(mfString)
+	if a.showThumbs {
+		thumbs |= mfChecked
+	}
+	add(view, thumbs, idMenuThumbs, i18n.T("menu.thumbs"))
 
 	bar := call(pCreateMenu)
 	call(pAppendMenuW, bar, mfPopup, file, uintptr(unsafe.Pointer(w16(i18n.T("menu.file")))))
@@ -95,8 +98,8 @@ func (a *App) updateTitle() {
 	switch {
 	case a.projPath != "":
 		name = filepath.Base(a.projPath)
-	case a.info != nil:
-		name = filepath.Base(a.info.Path)
+	case a.s != nil:
+		name = filepath.Base(a.s.Info.Path)
 	}
 	t := appName
 	if name != "" {
@@ -148,7 +151,7 @@ func (a *App) saveProject(as bool) bool {
 	}
 	path := a.projPath
 	if as || path == "" {
-		src := a.info.Path
+		src := a.s.Info.Path
 		initial := filepath.Join(filepath.Dir(src), strings.TrimSuffix(filepath.Base(src), filepath.Ext(src))+project.ProjectExt)
 		if a.projPath != "" {
 			initial = a.projPath
@@ -158,26 +161,13 @@ func (a *App) saveProject(as bool) bool {
 			return false
 		}
 	}
-	p := &project.Project{
-		Mode:   project.ModeKeep,
-		Output: project.ProjectOutput{Format: outFormats[a.outFormatIndex()].id, Join: sendMsg(a.btn[idRadioJoin], bmGetCheck, 0, 0) == 1},
-	}
-	if a.removeMode {
-		p.Mode = project.ModeRemove
-	}
+	// モードと区間（スマートカットならフレーム単位）は Mac 版と同じく editor が作る。仕様: docs/spec/project-file.md#保存する内容
+	p := a.s.Project()
+	p.Output = project.ProjectOutput{Format: outFormats[a.outFormatIndex()].id, Join: sendMsg(a.btn[idRadioJoin], bmGetCheck, 0, 0) == 1}
 	if co := a.convertOptions(); outFormats[a.outFormatIndex()].id == "mp4" {
 		p.Output.Codec, p.Output.Quality, p.Output.HD720 = co.Codec, co.Quality, co.HD720
 	}
-	// スマートカットのときは、フレーム単位の位置を保存する。仕様: docs/spec/project-file.md#保存する内容
-	p.Smart = a.smart && a.fr != nil
-	for _, s := range a.segs {
-		if p.Smart {
-			p.Segments = append(p.Segments, project.NewFrameSegment(a.fr, s[0], s[1]))
-		} else {
-			p.Segments = append(p.Segments, project.NewSegment(a.bounds, s[0], s[1]))
-		}
-	}
-	if err := project.SaveProject(path, a.info.Path, p); err != nil {
+	if err := project.SaveProject(path, a.s.Info.Path, p); err != nil {
 		msgBox(a.hwnd, i18n.T("msg.save_failed", err), mbIconError)
 		return false
 	}
@@ -225,19 +215,16 @@ func (a *App) openProject(proj string) {
 		return
 	}
 	a.openSource(src, func() {
-		a.removeMode = p.Mode == project.ModeRemove
+		// モードと区間は Mac 版と同じく editor が戻す。スマートカットのプロジェクトは、フレームの一覧を読んでから戻す
 		if p.Smart && a.smartReason() == "" {
-			// フレーム単位の位置を戻すため、フレームの一覧を読んでからスマートカットをオンにする
 			a.withFrames(func() {
-				a.smart = true
-				a.segs = p.FrameRanges(a.fr)
-				a.cur, a.inB, a.outB = 0, 0, a.fr.Len()
+				a.s.ApplyProject(p)
 				a.updateSmartButton()
 				a.refreshList()
 				a.goTo(0)
 			})
 		} else {
-			a.segs = p.BoundaryRanges(a.bounds)
+			a.s.ApplyProject(p)
 		}
 		a.syncModeRadios()
 		j := uintptr(0)
