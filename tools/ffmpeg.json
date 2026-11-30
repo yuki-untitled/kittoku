@@ -7,19 +7,19 @@
     "sha256": "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
   },
   "windows-amd64": {
-    "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-29-12-41/ffmpeg-n9.1-7-gb19b76de55-win64-gpl-9.1.zip",
-    "sha256": "46b093e55b410f03e94479fe810a377a123be5339aa55bd61cf3ba9158972183",
+    "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-win64-gpl-9.1.zip",
+    "sha256": "9eed0a1d7afe36f2ecb44c03104a545c62ef87cc017f7d862ea18bffe0204a14",
     "member": "bin/ffmpeg.exe"
   },
   "windows-arm64": {
-    "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-29-12-41/ffmpeg-n9.1-7-gb19b76de55-winarm64-gpl-9.1.zip",
-    "sha256": "7b8424d3ff319a73b4b46f6a55202e05b436f0e42ef6113d9ec6cb41cf28c465",
+    "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-winarm64-gpl-9.1.zip",
+    "sha256": "aacf1a4bb73a3da118361d0a7e02dc9a3ebbd805b9218994b1a1cfad2579b73f",
     "member": "bin/ffmpeg.exe"
   },
   "linux-amd64": {
     "_comment": "配布はしない。CI のテストで、配るものと同じ版の ffmpeg・ffprobe を使うため",
-    "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-29-12-41/ffmpeg-n9.1-7-gb19b76de55-linux64-gpl-9.1.tar.xz",
-    "sha256": "174d3aa86fef2000c7546fca7c6a6d30430c2eba0eaf4cbfa82dc494ce9d7171",
+    "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-linux64-gpl-9.1.tar.xz",
+    "sha256": "1baa4ab43583a6c9882e7c7e61ed3bf16f8f09254c9a4265d616c30fe1fdf173",
     "member": "bin/ffmpeg"
   },
   "macos-arm64": {

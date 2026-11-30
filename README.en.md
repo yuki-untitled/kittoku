@@ -50,7 +50,7 @@ To check that a download is intact, compare it with the value in `kittoku-<versi
 
 **Export to MP4**: choose "MP4 (convert, smaller)" as the output format to re-encode with H.264 / H.265 / AV1 and save space (interlacing is removed automatically and the picture is shown at 16:9). kittoku shows the estimated size and time before it starts. H.264/H.265 video (such as AVCHD) can use "MP4 (remux, lossless)" to switch to MP4 without any quality loss. Subtitles are kept as a track you can turn on or off. Data broadcasting is not kept in MP4.
 
-**Smart cut** (MPEG-2 TV recordings): turn on "Smart cut" to the right of the position display, then ← / → move one frame at a time and cuts become frame-accurate (Ctrl + ← / → on Windows, ⌘ + ← / → on the Mac jumps between keyframes). Only a few frames around each cut are re-encoded; everything else stays lossless.
+**Smart cut** (MPEG-2 TV recordings, and H.264 such as AVCHD): turn on "Smart cut" to the right of the position display, then ← / → move one frame at a time and cuts become frame-accurate (Ctrl + ← / → on Windows, ⌘ + ← / → on the Mac jumps between keyframes). Only a few frames around each cut are re-encoded; everything else stays lossless.
 
 **Subtitles** (Japanese TV recordings): the subtitle at the current position is shown over the preview, looking the same as on a TV (toggle it in the "View" menu). The subtitle panel to the right of the video lists and searches all subtitles; pick one to jump there.
 
@@ -128,7 +128,7 @@ kittoku-cli --help
 |---|---|
 | `core/` | TS parsing and lossless cutting (shared across operating systems), plus the TS building blocks used by the packages below |
 | `core/captions/` | Japanese TV subtitle (ARIB STD-B24) decoding and layout, SRT |
-| `core/smartcut/` | Smart cut (frame-accurate cutting of MPEG-2) |
+| `core/smartcut/` | Smart cut (frame-accurate cutting of MPEG-2 and H.264) |
 | `core/convert/` | MP4 remux and conversion |
 | `core/project/` | Project files (.ktk) |
 | `internal/editor/` | Editing state (shared by the Windows and Mac versions) |
