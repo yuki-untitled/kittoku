@@ -58,6 +58,8 @@ var (
 	pSetFocus            = user32.NewProc("SetFocus")
 	pMessageBoxW         = user32.NewProc("MessageBoxW")
 	pLoadCursorW         = user32.NewProc("LoadCursorW")
+	pLoadImageW          = user32.NewProc("LoadImageW")
+	pGetSystemMetrics    = user32.NewProc("GetSystemMetrics")
 	pShowWindow          = user32.NewProc("ShowWindow")
 	pUpdateWindow        = user32.NewProc("UpdateWindow")
 	pGetKeyState         = user32.NewProc("GetKeyState")
@@ -1498,9 +1500,15 @@ func main() {
 	a.makeFonts()
 
 	cls := w16("KittokuWnd")
+	// アプリアイコン（.exe に埋め込んだ番号 1。tools/mksyso.py）。仕様: docs/spec/release.md#アプリアイコン
+	icon := func(cx, cy int) uintptr {
+		return call(pLoadImageW, hInst, 1, 1 /* IMAGE_ICON */, call(pGetSystemMetrics, uintptr(cx)), call(pGetSystemMetrics, uintptr(cy)), 0)
+	}
 	wc := WNDCLASSEXW{
 		LpfnWndProc:   syscall.NewCallback(wndProc),
 		HInstance:     hInst,
+		HIcon:         icon(11, 12), // SM_CXICON・SM_CYICON
+		HIconSm:       icon(49, 50), // SM_CXSMICON・SM_CYSMICON
 		HCursor:       call(pLoadCursorW, 0, idcArrow),
 		LpszClassName: cls,
 	}

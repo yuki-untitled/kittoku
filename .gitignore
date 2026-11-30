@@ -4,10 +4,13 @@
 /dist/
 /build/
 
-# ffmpeg は同梱しない
+# ffmpeg はリポジトリに入れない（配布パッケージを作るときに取得する。docs/spec/release.md）
 ffmpeg*
 ffplay*
 ffprobe*
+# 取得先の一覧と取得の仕組みは入れる
+!tools/ffmpeg.json
+!tools/fetch-ffmpeg.sh
 
 # 書き出し途中のファイル・テスト用の録画（録画はリポジトリに入れない。docs/spec/sample-tests.md）
 /samples/

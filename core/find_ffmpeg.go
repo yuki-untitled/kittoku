@@ -20,6 +20,11 @@ func FindFFmpeg() string {
 	if exe, err := os.Executable(); err == nil {
 		d := filepath.Dir(exe)
 		dirs = append(dirs, d, filepath.Join(d, "ffmpeg"), filepath.Join(d, "..", "Resources")) // Mac の .app は Contents/Resources
+		if runtime.GOOS == "darwin" {
+			// Mac 版の配布では、kittoku-cli は kittoku.app の外に置く。並べて置いた（またはアプリケーション
+			// フォルダに入れた）kittoku.app の中の ffmpeg を使う。仕様: docs/spec/release.md#mac-版
+			dirs = append(dirs, filepath.Join(d, "kittoku.app", "Contents", "MacOS"), "/Applications/kittoku.app/Contents/MacOS")
+		}
 	}
 	for _, d := range dirs {
 		if p := filepath.Join(d, name); isFile(p) {

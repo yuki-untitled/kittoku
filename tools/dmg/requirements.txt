@@ -1,0 +1,4 @@
+# Mac 版の dmg を作る道具（tools/package.sh が使う。版を固定する）
+dmgbuild==2.0.0
+ds_store==1.3.4
+mac_alias==2.2.4

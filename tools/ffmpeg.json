@@ -1,0 +1,29 @@
+{
+  "_comment": "配布パッケージに同梱する ffmpeg の取得先と SHA-256（固定）。仕様: docs/spec/release.md#ffmpeg-の同梱 。BtbN の日付つきビルドは各月の最後のものが 2 年間残るので、更新するときは月の最後のビルドを選ぶ",
+  "version": "9.1",
+  "source": {
+    "_comment": "同梱した版の FFmpeg のソース。公開のたびに Releases にも置く（GPL のため）。ffmpeg.org の署名（鍵 FCF986EA15E6E293A5644F10B4322F04D67658D8）を確かめてから SHA-256 を固定した",
+    "url": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz",
+    "sha256": "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
+  },
+  "windows-amd64": {
+    "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-29-12-41/ffmpeg-n9.1-7-gb19b76de55-win64-gpl-9.1.zip",
+    "sha256": "46b093e55b410f03e94479fe810a377a123be5339aa55bd61cf3ba9158972183",
+    "member": "bin/ffmpeg.exe"
+  },
+  "windows-arm64": {
+    "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-29-12-41/ffmpeg-n9.1-7-gb19b76de55-winarm64-gpl-9.1.zip",
+    "sha256": "7b8424d3ff319a73b4b46f6a55202e05b436f0e42ef6113d9ec6cb41cf28c465",
+    "member": "bin/ffmpeg.exe"
+  },
+  "macos-arm64": {
+    "url": "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffmpeg.zip",
+    "sha256": "1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1",
+    "member": "ffmpeg"
+  },
+  "macos-amd64": {
+    "url": "https://ffmpeg.martin-riedl.de/download/macos/amd64/1795212433_9.1/ffmpeg.zip",
+    "sha256": "35b3d82cccc2c1d644d49d15f5e57eb913a08ef68f798042c90eecec62c51f1e",
+    "member": "ffmpeg"
+  }
+}

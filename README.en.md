@@ -8,8 +8,8 @@ I made it because other cutting tools could not open my files, produced files th
 
 - Every stream is kept as is, including subtitles, data broadcasting and secondary audio
 - Cut points snap to video keyframes (cutting anywhere else leaves no picture until the next keyframe)
-- Runs on Windows 10/11. A macOS version is in development
-- The interface is available in Japanese and English (switch it under "言語 / Language")
+- Runs on Windows 10/11 (x64 and ARM) and macOS 14 Sonoma or later (Apple Silicon and Intel)
+- The interface is available in Japanese and English (on Windows, switch it under "言語 / Language"; on the Mac, in Settings)
 
 ## Sibling tool
 | | What it does |
@@ -19,18 +19,40 @@ I made it because other cutting tools could not open my files, produced files th
 
 The names are Japanese wordplay: *kittoku* means "cut it now", and *tottoku* means "keep it for later". tottoku uses kittoku's core (`core/`) for cutting.
 
+## Download
+Download the file for your computer from [Releases](https://github.com/yuki-untitled/kittoku/releases). ffmpeg is included, so there is nothing else to install.
+
+| Computer | File |
+|---|---|
+| Windows (most PCs) | `kittoku-<version>-windows-x64.zip` |
+| Windows on ARM (Snapdragon and similar) | `kittoku-<version>-windows-arm64.zip` |
+| Mac (Apple Silicon or Intel) | `kittoku-<version>-macos.dmg` |
+
+To check that a download is intact, compare it with the value in `kittoku-<version>-SHA256SUMS.txt` on the same page.
+
+### Windows
+1. Right-click the zip, choose "Extract All", and start `kittoku.exe` in the extracted folder. No installation is needed
+2. The first time, Windows may say "Windows protected your PC", because kittoku is not signed. Click "More info", then "Run anyway" (you will not be asked again)
+
+### Mac
+1. Open the dmg and, in the window that appears, drag `kittoku.app` onto the "Applications" folder
+2. The first time, macOS says the app cannot be opened or that the developer cannot be verified, because kittoku is not signed or notarized. Allow it once in one of these ways:
+   - macOS 15 or later: close the message with "Done", open System Settings → Privacy & Security, find the message about "kittoku" near the bottom, click "Open Anyway", and enter your password
+   - macOS 14: in Finder, right-click (or Control-click) `kittoku.app`, choose "Open", then click "Open" in the dialog
+3. The command-line tool `kittoku-cli` is in the "Extras" folder of the dmg. Copy it anywhere you like (it uses the ffmpeg inside `kittoku.app`)
+
 ## How to use
-1. Start kittoku.exe and drag a file onto the window (or click "Open File…")
-2. Move between keyframes by clicking or dragging on the timeline, with the ← / → keys, or with the mouse wheel
-3. Set the range with "Set Start (I)" and "Set End (O)". To cut several segments, click "Add Segment (A)" for each one
-4. Choose the output format (Same as source / TS .ts / M2TS .m2ts / MTS·AVCHD .mts)
-5. Click "Export" (one file per segment, or join them into one file)
+1. Start kittoku and drag a file onto the window (or click "Open File…")
+2. Go to where you want to cut: click or drag on the timeline, use the ← / → keys or the buttons below it, or turn the mouse wheel over the thumbnail strip or the timeline (on a trackpad, swipe sideways) to move between keyframes
+3. Press the play button (or the space bar) to play video and sound from that position. Where you stop becomes the current position
+4. Set the range with "Set Start (I)" and "Set End (O)". To cut several segments, click "Add Segment (A)" for each one (the segment list is to the left of the video)
+5. Choose the output format (Same as source / TS .ts / M2TS .m2ts / MTS·AVCHD .mts / MP4) and click "Export" (one file per segment, or join them into one file)
 
-**Export to MP4**: choose "MP4 (convert, smaller)" as the output format to re-encode with H.264 / H.265 / AV1 and save space (interlacing is removed automatically and the picture is shown at 16:9). H.264/H.265 video (such as AVCHD) can use "MP4 (remux, lossless)" to switch to MP4 without any quality loss. Subtitles and data broadcasting are not kept in MP4. Requires ffmpeg.
+**Export to MP4**: choose "MP4 (convert, smaller)" as the output format to re-encode with H.264 / H.265 / AV1 and save space (interlacing is removed automatically and the picture is shown at 16:9). kittoku shows the estimated size and time before it starts. H.264/H.265 video (such as AVCHD) can use "MP4 (remux, lossless)" to switch to MP4 without any quality loss. Subtitles are kept as a track you can turn on or off. Data broadcasting is not kept in MP4.
 
-**Smart cut** (MPEG-2 TV recordings): turn on "Smart cut" to the right of the position display, then ← / → move one frame at a time and cuts become frame-accurate (Ctrl + ← / → jumps between keyframes). Only a few frames around each cut are re-encoded; everything else stays lossless. Requires ffmpeg.
+**Smart cut** (MPEG-2 TV recordings): turn on "Smart cut" to the right of the position display, then ← / → move one frame at a time and cuts become frame-accurate (Ctrl + ← / → on Windows, ⌘ + ← / → on the Mac jumps between keyframes). Only a few frames around each cut are re-encoded; everything else stays lossless.
 
-**Subtitles** (Japanese TV recordings): the subtitle at the current position is shown over the preview (toggle it in the "View" menu). The "Subtitles" tab above the segment list lists and searches all subtitles; pick one to jump there. When you export to MP4, subtitles are included as a track you can turn on or off.
+**Subtitles** (Japanese TV recordings): the subtitle at the current position is shown over the preview, looking the same as on a TV (toggle it in the "View" menu). The subtitle panel to the right of the video lists and searches all subtitles; pick one to jump there.
 
 If it is easier to pick the parts you do not want, such as commercials, switch the segment list to "Remove". Everything except the added segments is joined into one file.
 
@@ -38,11 +60,12 @@ If it is easier to pick the parts you do not want, such as commercials, switch t
 |---|---|
 | ← / → | Previous / next keyframe |
 | Shift + ← / → | 10 keyframes back / forward |
-| Home / End | Start / end of the file |
+| Home / End (fn + ← / → on the Mac) | Start / end of the file |
+| Space | Play / stop |
 | I / O | Set start / end |
 | A | Add segment |
-| Ctrl+O | Open a file |
-| Ctrl+S / Ctrl+Shift+S | Save project / Save project as |
+| Ctrl+O (⌘O on the Mac) | Open a file |
+| Ctrl+S / Ctrl+Shift+S (⌘S / ⌘⇧S on the Mac) | Save project / Save project as |
 
 You can save your segments and settings as a project (`.ktk`) from the "File" menu. Open the project later (or drop it onto the window) to pick up where you left off, with the same source file, segments and settings. Projects are JSON, so you can read them in a text editor.
 
@@ -59,22 +82,31 @@ You can save your segments and settings as a project (`.ktk`) from the "File" me
 - If you cut a file from inside an AVCHD BDMV folder, the output is a standalone .MTS/.M2TS file. Playlists (.MPL) and similar files are not updated, so the result is not a disc structure that cameras or recorders can play
 
 ## Preview and ffmpeg
-The download includes ffmpeg, which kittoku uses for still-image previews. Lossless cutting itself does not use ffmpeg, so cutting and exporting work even without it.
+The download includes ffmpeg, which kittoku uses for previews, thumbnails, playback, smart cut and MP4 export. Lossless cutting itself does not use ffmpeg, so cutting and exporting work even without it.
 
 ## Building from source
-Requires Go 1.24 or later. There are no external dependencies.
+Requires Go 1.24 or later. There are no external Go dependencies.
 
 ```sh
 # Windows version (can be cross-compiled from any OS)
 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w" -o kittoku.exe ./cmd/kittoku
+
+# Mac version (requires macOS and Xcode; creates mac/build/kittoku.app)
+mac/build.sh
+
+# Command-line tool
+go build -o kittoku-cli ./cmd/kittoku-cli
+
+# Release packages (downloads and bundles ffmpeg; written to dist/)
+tools/package.sh 0.1.0 windows-amd64   # also windows-arm64 / macos
 ```
 
 ## Command-line tool (kittoku-cli)
 kittoku-cli cuts files without the window, for batch jobs and automation. It runs on Windows, macOS and Linux.
 
-```sh
-go build -o kittoku-cli ./cmd/kittoku-cli
+The download includes `kittoku-cli` (`kittoku-cli.exe` on Windows).
 
+```sh
 kittoku-cli info recording.ts
 kittoku-cli cut recording.ts -o program.ts --remove --range 0:12:30-0:14:00 --range 0:27:00-0:28:30
 kittoku-cli cut --project recording.ktk -o program.ts
@@ -90,12 +122,15 @@ kittoku-cli --help
 ## Layout
 | Path | Contents |
 |---|---|
-| `core/` | TS parsing and lossless cutting (shared across operating systems) |
+| `core/` | TS parsing, lossless cutting, smart cut, MP4 conversion and subtitles (shared across operating systems) |
+| `internal/editor/` | Editing state (shared by the Windows and Mac versions) |
 | `i18n/` | Japanese and English text (shared by the Windows and Mac versions) |
 | `cmd/kittoku/` | Windows GUI |
+| `mac/` | Mac GUI (SwiftUI; `mac/bridge/` connects it to the Go core) |
 | `cmd/kittoku-cli/` | Command-line tool |
-| `tools/mksyso.py` | Generates the Windows manifest (.syso) |
+| `assets/icon/` | App icon (drawn by `icon.swift`, converted for each OS by `tools/mkicons.sh`) |
+| `tools/` | Release packaging (`package.sh`; the Mac dmg window is in `dmg/`), fetching the bundled ffmpeg (`fetch-ffmpeg.sh`, `ffmpeg.json`), and the Windows resources (manifest and icon, `mksyso.py`) |
 | `docs/spec/` | Specifications (in Japanese) |
 
 ## License
-[MIT](LICENSE). The bundled ffmpeg is under its own license.
+kittoku is under the [MIT License](LICENSE). The bundled ffmpeg is a separate program under the GNU GPL version 3. Where to get the ffmpeg source, how it was built, and the license of libaribcaption (used for subtitle decoding) are in [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).

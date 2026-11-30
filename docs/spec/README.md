@@ -18,7 +18,7 @@
 | [playback.md](playback.md) | 画面の中で、映像と音声を再生する | 含む | Mac・Windows で実装済み（取り出しの引数は自動テストあり。Mac は再生・停止・字幕を確認済み。音と映像のずれは耳で確認待ち。Windows は実機で未確認） |
 | [captions.md](captions.md) | 字幕の読み取り・プレビューへの表示・一覧から移動・MP4 への字幕トラック | 含む | core・CLI・Windows・Mac で実装済み（読み取り・終わりの時刻・配置・外字の絵・検索・MP4 の字幕トラックは自動テストあり。テレビと同じ見た目は Mac で描いた画像を確認済み、Windows は実機で未確認。受入基準 1 は「字幕の例」待ち） |
 | [cm-detect.md](cm-detect.md) | CM の自動検出（手がかり選択式） | 未定 | 未実装 |
-| [release.md](release.md) | 配布（Windows / Mac、ffmpeg 同梱） | 含む | 未実装 |
+| [release.md](release.md) | 配布（Windows / Mac、ffmpeg 同梱） | 含む | パッケージの作成（tools/package.sh）と、タグでの公開（release.yml）を実装済み。パッケージの中身・アイコン・dmg の窓は Mac で確認済み。実際の公開と、各 OS での起動の確認は未 |
 | [sample-tests.md](sample-tests.md) | 実際の録画を使うテスト（録画はリポジトリに入れない） | 含む | 実装済み（読み込み・切り出し・プレビューのテスト） |
 
 ## バグ
