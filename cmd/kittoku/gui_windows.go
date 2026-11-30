@@ -71,6 +71,10 @@ var (
 	pCreateCompatibleDC  = gdi32.NewProc("CreateCompatibleDC")
 	pCreateCompatibleBmp = gdi32.NewProc("CreateCompatibleBitmap")
 	pSelectObject        = gdi32.NewProc("SelectObject")
+	pSaveDC              = gdi32.NewProc("SaveDC")
+	pRestoreDC           = gdi32.NewProc("RestoreDC")
+	pIntersectClipRect   = gdi32.NewProc("IntersectClipRect")
+	pScreenToClient      = user32.NewProc("ScreenToClient")
 	pDeleteObject        = gdi32.NewProc("DeleteObject")
 	pDeleteDC            = gdi32.NewProc("DeleteDC")
 	pBitBlt              = gdi32.NewProc("BitBlt")
@@ -183,6 +187,7 @@ const (
 	wmLButtonDown  = 0x0201
 	wmLButtonUp    = 0x0202
 	wmMouseWheel   = 0x020A
+	wmMouseHWheel  = 0x020E
 	wmDropFiles    = 0x0233
 	wmDpiChanged   = 0x02E0
 	wmApp          = 0x8000
@@ -223,6 +228,7 @@ const (
 	dtVCenter      = 0x4
 	dtSingleLine   = 0x20
 	dtEndEllipsis  = 0x8000
+	dtWordBreak    = 0x0010
 	dtNoPrefix     = 0x800
 	colorBtnFace   = 15
 	mbOK           = 0x0
@@ -269,10 +275,10 @@ const (
 	idCodec
 	idQuality
 	idRes
-	idTabSegs
-	idTabCaps
 	idCapSearch
 	idCapList
+	idPlay
+	idMenuPlayer
 )
 
 // 出力形式。psize: 0=元と同じ / 188=TS / 192=M2TS系(BDAV, AVCHD)
@@ -369,7 +375,14 @@ type App struct {
 	capLoaded         bool
 	capRows           []int // 一覧の各行の字幕の番号
 	showCaptions      bool
-	capFonts          map[[2]int]uintptr // 字幕の書体（高さ・幅ごと）
+	// 再生。仕様: docs/spec/playback.md
+	play               *player
+	playT              float64
+	playStripC         int // 再生中の、サムネイル一覧の中心の位置
+	wheelAcc           int // ためたホイールの量（120 で 1 つ動く）
+	iconFont, markFont uintptr
+	tips               uintptr
+	capFonts           map[[2]int]uintptr // 字幕の書体（高さ・幅ごと）
 
 	info   *core.TSInfo
 	bounds []core.KF
@@ -433,6 +446,7 @@ func (a *App) makeFonts() {
 		for _, h := range a.allControls() {
 			sendMsg(h, wmSetFont, a.font, 1)
 		}
+		a.applyIconFonts()
 	}
 }
 
@@ -451,6 +465,7 @@ func (a *App) createControls() {
 	for _, id := range pushButtons {
 		a.btn[id] = a.mk("BUTTON", "", bsPush|wsTabStop, id)
 	}
+	a.createIconButtons()
 	a.list = a.mk("LISTBOX", "", wsBorder|wsVScroll|lbsNoIntHeight, idList)
 	a.btn[idRadioSep] = a.mk("BUTTON", "", bsAutoRadio|wsGroup|wsTabStop, idRadioSep)
 	a.btn[idRadioJoin] = a.mk("BUTTON", "", bsAutoRadio, idRadioJoin)
@@ -497,48 +512,37 @@ func (a *App) layout(w, h int) {
 	mv(a.cmbFmt, m+S(424), y+S(3), S(300), S(240))
 	y -= S(34)
 	a.layoutConvert(m, y+S(2), w)
-	y -= S(100)
-	mv(a.list, m, y, w-2*m-S(100), S(96))
-	mv(a.capList, m, y, w-2*m, S(96))
-	mv(a.btn[idDelSeg], w-m-S(92), y, S(92), S(30))
-	mv(a.btn[idClrSeg], w-m-S(92), y+S(36), S(92), S(30))
-	// 区間リストと字幕の一覧のタブ、字幕の検索欄。仕様: docs/spec/captions.md#字幕の一覧から移動
-	y -= S(28)
-	mv(a.btn[idTabSegs], m, y, S(90), S(24))
-	mv(a.btn[idTabCaps], m+S(92), y, S(90), S(24))
-	mv(a.edSearch, m+S(196), y+S(1), S(300), S(22))
-	y -= S(24)
-	a.rcSel = RECT{int32(m), int32(y), int32(w - m - S(220)), int32(y + S(22))}
-	mv(a.btn[idModeKeep], w-m-S(210), y, S(100), S(22))
-	mv(a.btn[idModeRemove], w-m-S(105), y, S(105), S(22))
-	y -= S(36)
-	// 操作ボタン行
-	x := m
-	for _, id := range []int{idFirst, idBack10, idPrev, idNext, idFwd10, idLast} {
-		mv(a.btn[id], x, y, S(62), S(30))
-		x += S(66)
-	}
-	x += S(14)
-	for _, id := range []int{idSetIn, idSetOut, idAddSeg} {
-		mv(a.btn[id], x, y, S(118), S(30))
-		x += S(122)
-	}
-	mv(a.btn[idPlayer], w-m-S(170), y, S(170), S(30))
+	// 操作ボタンの行（アイコン。中央にそろえる）。仕様: docs/spec/gui.md#画面の並び
+	y -= S(40)
+	a.layoutControlRow(y, w)
 	y -= S(68)
 	a.rcTL = RECT{int32(m), int32(y), int32(w - m), int32(y + S(64))}
 	y -= S(34)
 	a.rcPos = RECT{int32(m), int32(y), int32(w - m - S(150)), int32(y + S(32))}
 	mv(a.btn[idSmart], w-m-S(140), y+S(5), S(140), S(24))
-	top := S(68)
 	a.rcStrip = RECT{}
 	if a.showThumbs {
 		y -= S(4) + S(84)
 		a.rcStrip = RECT{int32(m), int32(y), int32(w - m), int32(y + S(84))}
 	}
-	a.rcPreview = RECT{int32(m), int32(top), int32(w - m), int32(y - S(4))}
-	if a.rcPreview.Bottom < a.rcPreview.Top+int32(S(60)) {
-		a.rcPreview.Bottom = a.rcPreview.Top + int32(S(60))
+	// 中段: 左に区間の欄、中央に動画、右に字幕の欄
+	top, bottom := S(68), y-S(6)
+	if bottom < top+S(160) {
+		bottom = top + S(160)
 	}
+	lw, rw := S(250), S(270)
+	// 区間の欄: 残す / 消す、選択範囲の表示、区間リスト、選択を削除・全クリア
+	mv(a.btn[idModeKeep], m, top, lw/2-S(2), S(24))
+	mv(a.btn[idModeRemove], m+lw/2+S(2), top, lw/2-S(2), S(24))
+	a.rcSel = RECT{int32(m), int32(top + S(28)), int32(m + lw), int32(top + S(28) + S(60))}
+	listTop := top + S(92)
+	mv(a.list, m, listTop, lw, bottom-listTop-S(36))
+	mv(a.btn[idDelSeg], m, bottom-S(30), lw/2-S(2), S(30))
+	mv(a.btn[idClrSeg], m+lw/2+S(2), bottom-S(30), lw/2-S(2), S(30))
+	// 字幕の欄: 検索欄と一覧。仕様: docs/spec/captions.md#字幕の一覧から移動
+	mv(a.edSearch, w-m-rw, top, rw, S(24))
+	mv(a.capList, w-m-rw, top+S(30), rw, bottom-top-S(30))
+	a.rcPreview = RECT{int32(m + lw + S(8)), int32(top), int32(w - m - rw - S(8)), int32(bottom)}
 	a.invalidate()
 }
 
@@ -623,6 +627,8 @@ func (a *App) draw(dc uintptr, w, h int) {
 	last := a.cur == a.posCount()-1
 	txt := core.FmtTime(a.posT(a.cur))
 	switch {
+	case a.play != nil:
+		txt = core.FmtTime(a.playT) // 再生中は再生している時刻
 	case last:
 		txt += "   " + i18n.T("pos.end")
 	case a.smart && a.fr != nil:
@@ -659,7 +665,7 @@ func (a *App) draw(dc uintptr, w, h int) {
 		call(pFillRect, dc, uintptr(unsafe.Pointer(&rc)), tick)
 	}
 	call(pDeleteObject, tick)
-	px := a.tlX(a.posT(a.cur))
+	px := a.tlX(a.displayT()) // 再生中は再生している時刻
 	fillRect(dc, px-S(1), int(a.rcTL.Top)+S(2), px+S(1)+1, int(a.rcTL.Bottom)-S(2), rgb(208, 0, 0))
 	fillRect(dc, px-S(5), int(a.rcTL.Top)+S(2), px+S(6), int(a.rcTL.Top)+S(8), rgb(208, 0, 0))
 
@@ -687,7 +693,7 @@ func (a *App) draw(dc uintptr, w, h int) {
 	if a.smart && a.fr != nil {
 		sel += "    " + a.rebuildText()
 	}
-	drawText(dc, sel, a.rcSel, dtVCenter|dtSingleLine|dtEndEllipsis|dtNoPrefix)
+	drawText(dc, strings.ReplaceAll(sel, "    ", "\n"), a.rcSel, dtWordBreak|dtNoPrefix) // 区間の欄の幅で折り返す
 }
 
 // ------------------------------------------------------------------
@@ -699,6 +705,7 @@ func (a *App) goTo(i int) {
 	if !a.need() {
 		return
 	}
+	a.stopPlay(false) // 再生中なら止めてから動かす。仕様: docs/spec/playback.md#再生と停止
 	if i < 0 {
 		i = 0
 	}
@@ -711,7 +718,10 @@ func (a *App) goTo(i int) {
 	call(pSetTimer, a.hwnd, 1, 180, 0) // サムネイル取得をデバウンス
 }
 
-func (a *App) step(d int) { a.goTo(a.cur + d) }
+func (a *App) step(d int) {
+	a.stopPlay(false) // 止めた位置を基準に動かす
+	a.goTo(a.cur + d)
+}
 
 func (a *App) setIn() {
 	if !a.need() {
@@ -782,6 +792,10 @@ func (a *App) delSeg() {
 
 func (a *App) setBusy(b bool) {
 	a.busy = b
+	if b {
+		a.stopPlay(false)
+	}
+	defer a.updatePlayButton()
 	en := func(id int, v bool) {
 		x := uintptr(0)
 		if v {
@@ -830,6 +844,7 @@ func (a *App) openSource(path string, after func()) {
 	if a.busy {
 		return
 	}
+	a.stopPlay(false)
 	a.projPath, a.dirty = "", false
 	a.smart, a.fr = false, nil
 	a.setBusy(true)
@@ -956,7 +971,7 @@ func (a *App) startThumb() {
 		// 仕様: docs/spec/bugs/000_preview-aspect-ratio.md
 		img := grab(ff, path, args(path, wd))
 		a.post(func() {
-			if seq != a.thumbSeq {
+			if seq != a.thumbSeq || a.play != nil { // 再生中は、再生の絵を上書きしない
 				return
 			}
 			if img != nil {
@@ -1256,7 +1271,9 @@ func (a *App) onCommand(id int) {
 		a.setOut()
 	case idAddSeg:
 		a.addSeg()
-	case idPlayer:
+	case idPlay:
+		a.togglePlay()
+	case idMenuPlayer:
 		a.openPlayer()
 	case idDelSeg:
 		a.delSeg()
@@ -1292,10 +1309,6 @@ func (a *App) onCommand(id int) {
 		a.toggleThumbs()
 	case idMenuCaptions:
 		a.toggleCaptions()
-	case idTabSegs:
-		a.showCaptionTab(false)
-	case idTabCaps:
-		a.showCaptionTab(true)
 	case idSmart:
 		a.setSmart(sendMsg(a.btn[idSmart], bmGetCheck, 0, 0) == 1)
 	}
@@ -1337,6 +1350,8 @@ func (a *App) onKey(vk uintptr) {
 		a.setOut()
 	case 'A':
 		a.addSeg()
+	case 0x20: // スペース: 再生 / 停止。仕様: docs/spec/playback.md#再生と停止
+		a.togglePlay()
 	}
 }
 
@@ -1359,7 +1374,7 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 	case wmGetMinMax:
 		if a.dpi > 0 {
 			mm := (*[10]int32)(unsafe.Pointer(lp))
-			mm[6], mm[7] = int32(a.S(980)), int32(a.S(790))
+			mm[6], mm[7] = int32(a.S(1100)), int32(a.S(760))
 		}
 		return 0
 	case wmDpiChanged:
@@ -1385,7 +1400,7 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 				a.markDirty()
 			}
 		}
-		if id >= idOpen && id <= idCancel || id >= idModeKeep && id <= idSmart || id == idTabSegs || id == idTabCaps {
+		if id >= idOpen && id <= idCancel || id >= idModeKeep && id <= idSmart || id == idPlay || id == idMenuPlayer {
 			a.onCommand(id)
 			call(pSetFocus, hwnd) // ボタンにフォーカスを残さずキー操作を有効に保つ
 		}
@@ -1393,13 +1408,8 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 	case wmKeyDown:
 		a.onKey(wp)
 		return 0
-	case wmMouseWheel:
-		d := int(int16(wp >> 16))
-		if d > 0 {
-			a.step(-1)
-		} else if d < 0 {
-			a.step(1)
-		}
+	case wmMouseWheel, wmMouseHWheel:
+		a.onWheel(msg == wmMouseHWheel, int(int16(wp>>16)), lp)
 		return 0
 	case wmLButtonDown:
 		x, y := int(int16(lp&0xFFFF)), int(int16((lp>>16)&0xFFFF))
@@ -1425,6 +1435,10 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 		}
 		return 0
 	case wmTimer:
+		if wp == playTimerID {
+			a.onPlayTimer()
+			return 0
+		}
 		if wp == 1 {
 			call(pKillTimer, hwnd, 1)
 			a.startThumb()

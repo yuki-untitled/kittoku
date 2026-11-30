@@ -83,6 +83,12 @@ func TestBridgeFlow(t *testing.T) {
 	if st := do(t, `{"op":"stripLayout","w":1900,"h":90,"aspect":1.7777,"gap":6}`); len(st["strip"].([]any)) != 11 {
 		t.Errorf("一覧の数 %d", len(st["strip"].([]any)))
 	}
+	if pa := do(t, `{"op":"playArgs","t":1.5,"w":641,"h":361}`); pa["w"] != 640.0 || len(pa["video"].([]any)) == 0 || len(pa["audio"].([]any)) == 0 {
+		t.Errorf("再生の引数 %v", pa)
+	}
+	if pa := do(t, `{"op":"playAt","t":3.2}`); len(pa["strip"].([]any)) != 11 || pa["screen"] != nil {
+		t.Errorf("再生中の一覧と字幕 %v", pa)
+	}
 	pv := do(t, `{"op":"preview","pos":3,"width":320}`)
 	if pv["w"] != 320.0 || pv["rgb"] == nil {
 		t.Errorf("プレビュー %v", pv["w"])

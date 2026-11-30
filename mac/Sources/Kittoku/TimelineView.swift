@@ -34,7 +34,7 @@ struct TimelineView: View {
                     ticks.addRect(CGRect(x: x, y: y1 - 7, width: 1, height: 7))
                 }
                 ctx.fill(ticks, with: .color(Color(white: 0.43)))
-                let px = xOf(m.curT)
+                let px = xOf(m.displayT) // 再生中は再生している時刻
                 let red = Color(red: 0.82, green: 0, blue: 0)
                 ctx.fill(Path(CGRect(x: px - 1, y: 2, width: 2, height: size.height - 4)), with: .color(red))
                 ctx.fill(Path(CGRect(x: px - 5, y: 2, width: 11, height: 6)), with: .color(red))

@@ -56,7 +56,6 @@ final class AppModel {
         didSet { refreshCaptionList() }
     }
     var showCaptions = true
-    var listTab = 0 // 0: 区間, 1: 字幕
 
     // 画面だけの状態
     var selectedSeg: Int?
@@ -149,6 +148,7 @@ final class AppModel {
     /// 録画を開く（解析は Go の仕事として進め、終わったら表示を作り直す）。仕様: docs/spec/gui.md#ファイルを開く
     func open(_ url: URL) {
         guard !busy else { return }
+        stopPlayback()
         path = nil
         keyTimes = []
         segs = []
@@ -221,10 +221,12 @@ final class AppModel {
 
     // MARK: 位置の移動（仕様: docs/spec/gui.md#位置の移動すべてキーフレーム単位）
 
-    func goTo(_ i: Int) { if send(["op": "goTo", "pos": i]) { schedulePreview() } }
-    func step(_ d: Int) { if send(["op": "step", "d": d]) { schedulePreview() } }
-    func jumpKey(_ d: Int) { if send(["op": "jumpKey", "d": d]) { schedulePreview() } }
+    // 再生中に位置を動かす操作をしたら、再生を止めてから（止めた位置を基準に）動かす。仕様: docs/spec/playback.md#再生と停止
+    func goTo(_ i: Int) { stopPlayback(); if send(["op": "goTo", "pos": i]) { schedulePreview() } }
+    func step(_ d: Int) { stopPlayback(); if send(["op": "step", "d": d]) { schedulePreview() } }
+    func jumpKey(_ d: Int) { stopPlayback(); if send(["op": "jumpKey", "d": d]) { schedulePreview() } }
     func seek(_ t: Double) {
+        stopPlayback()
         let before = cur
         if send(["op": "seek", "t": t]), cur != before { schedulePreview() }
     }
@@ -305,7 +307,10 @@ final class AppModel {
     /// 一覧のうち、まだ取得していないサムネイルを 1 枚ずつ取得する。
     private func loadStrip(smart smartNow: Bool) {
         guard showThumbs else { return }
-        let want = strip.filter { $0 >= 0 && thumbs[StripKey(smart: smartNow, pos: $0)] == nil }
+        // 現在位置（中央）から外側の順に取得する（再生中に一覧が進んでも、中央が先に出る）
+        let mid = strip.count / 2
+        let want = (strip.indices.sorted { abs($0 - mid) < abs($1 - mid) }.map { strip[$0] } + [stripAfter])
+            .filter { $0 >= 0 && thumbs[StripKey(smart: smartNow, pos: $0)] == nil }
         if thumbs.count > 300 { thumbs = [:] }
         stripTask = Task { [weak self] in
             for p in want {
@@ -368,7 +373,7 @@ final class AppModel {
         captionItems = items.map { CaptionItem(id: $0["i"] as? Int ?? 0, text: $0["text"] as? String ?? "") }
     }
 
-    func goToCaption(_ i: Int) { if send(["op": "captionGo", "index": i]) { schedulePreview() } }
+    func goToCaption(_ i: Int) { stopPlayback(); if send(["op": "captionGo", "index": i]) { schedulePreview() } }
 
     func toggleCaptions() {
         showCaptions.toggle()
@@ -397,8 +402,157 @@ final class AppModel {
 
     // MARK: 書き出し（仕様: docs/spec/gui.md#書き出し）
 
+    /// 現在位置から外部プレーヤーで再生する。ffplay → mpv → VLC の順に探し、無ければ OS の既定のアプリで開く。
+    /// 仕様: docs/spec/gui.md#外部プレーヤーで確認
+    func openExternalPlayer() {
+        guard isOpen, let path else { return }
+        stopPlayback()
+        let t = String(format: "%.3f", curT)
+        let fm = FileManager.default
+        for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
+            for (name, args) in [("ffplay", ["-ss", t, path]), ("mpv", ["--start=" + t, path])] where fm.isExecutableFile(atPath: dir + "/" + name) {
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: dir + "/" + name)
+                p.arguments = args
+                if (try? p.run()) != nil { return }
+            }
+        }
+        if fm.fileExists(atPath: "/Applications/VLC.app") {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+            p.arguments = ["-a", "VLC", path, "--args", "--start-time=" + t]
+            if (try? p.run()) != nil { return }
+        }
+        NSWorkspace.shared.open(URL(fileURLWithPath: path))
+    }
+
+    // MARK: 再生（仕様: docs/spec/playback.md）
+
+    var playing: Bool { player != nil }
+    /// 再生中の時刻（再生していなければ現在位置の時刻）。タイムラインの線と位置の表示に使う。
+    var playT = 0.0
+    var displayT: Double { playing ? playT : curT }
+    private var player: Player?
+    private var playTask: Task<Void, Never>?
+    private var playAsked = -1.0 // 最後に playAt を問い合わせた時刻
+    /// 再生中のサムネイル一覧を滑らかに流すための情報: 右から入ってくる 1 枚と、中央のキーフレームから次のキーフレームまでの時刻。
+    var stripAfter = -1
+    private var stripT0 = 0.0
+    private var stripT1 = 0.0
+    /// 再生中に、一覧を左へずらす量（枠 1 つ分を 1 とする）。再生していなければ 0。
+    var stripFrac: Double {
+        guard playing, stripT1 > stripT0 else { return 0 }
+        return min(max((playT - stripT0) / (stripT1 - stripT0), 0), 1)
+    }
+
+    var canPlay: Bool { isOpen && !ffmpeg.isEmpty && !busy }
+
+    func togglePlay() { playing ? stopPlayback() : startPlayback() }
+
+    /// 現在位置の時刻から、映像と音声を再生する。
+    func startPlayback() {
+        guard canPlay, !playing, cur < end else { return }
+        previewTask?.cancel()
+        stripTask?.cancel()
+        let t = curT
+        // 取り出す大きさ: 映像の縦横比で、高さ 540（字幕の画面と同じくらい）
+        let h = 540.0, w = (h * videoAspect).rounded()
+        guard let info = try? Bridge.call(["op": "playArgs", "t": t, "w": w, "h": h]),
+              let p = Player(ffmpeg: ffmpeg, info: info, start: t) else { return }
+        do {
+            try p.run()
+        } catch {
+            alert = AlertInfo(message: error.localizedDescription)
+            return
+        }
+        player = p
+        playT = t
+        playAsked = -1
+        playTask = Task { [weak self] in
+            while let self, let p = self.player, !Task.isCancelled {
+                let now = p.now
+                let (img, ended) = p.frame(at: now)
+                if let img { self.preview = img }
+                self.playT = now
+                self.updatePlayAt(now)
+                if ended {
+                    self.stopPlayback(atEnd: true)
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(8))
+            }
+        }
+    }
+
+    /// 再生を止め、止めた時刻に最も近い位置を現在位置にする（終わりまで再生したら末尾）。
+    func stopPlayback(atEnd: Bool = false) {
+        guard let p = player else { return }
+        let t = p.now
+        p.stop()
+        player = nil
+        playTask?.cancel()
+        playTask = nil
+        stripAfter = -1
+        if atEnd {
+            if send(["op": "goTo", "pos": end]) { schedulePreview() }
+        } else if send(["op": "seek", "t": t]) {
+            schedulePreview()
+        }
+    }
+
+    /// 再生中の時刻の字幕と、サムネイル一覧に並べる位置を、0.1 秒ごと（と、次のキーフレームを越えたとき）に問い合わせる。
+    /// 一覧は、再生の時刻に合わせて横に滑らかに流す（stripFrac）。
+    /// 仕様: docs/spec/playback.md#再生と停止
+    private func updatePlayAt(_ t: Double) {
+        guard abs(t - playAsked) >= 0.1 || (stripT1 > stripT0 && t >= stripT1),
+              let r = try? Bridge.call(["op": "playAt", "t": t]) else { return }
+        playAsked = t
+        screen = CaptionScreen(r["screen"])
+        stripT0 = r["t0"] as? Double ?? 0
+        stripT1 = r["t1"] as? Double ?? 0
+        let after = r["after"] as? Int ?? -1
+        if let st = r["strip"] as? [Int], st != strip || after != stripAfter {
+            strip = st
+            stripAfter = after
+            stripTask?.cancel()
+            loadStrip(smart: smart)
+        }
+    }
+
+    // MARK: ホイール・横スワイプ（仕様: docs/spec/gui.md#位置の移動すべてキーフレーム単位）
+
+    /// マウスがサムネイル一覧かタイムラインの上にあるか（ホイール・横スワイプで位置を動かす）。
+    @ObservationIgnored var scrollHover = false
+    @ObservationIgnored private var scrollAcc = 0.0
+    @ObservationIgnored private var scrollMonitor: Any?
+
+    /// サムネイル一覧・タイムラインの上でのホイールと、トラックパッドの横スワイプを受け取る。
+    func installScrollMonitor() {
+        guard scrollMonitor == nil else { return }
+        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] e in
+            guard let self, self.scrollHover, self.isOpen else { return e }
+            self.onScroll(e)
+            return nil
+        }
+    }
+
+    /// スクロールの量をためて、一定の量ごとに ← / → と同じだけ動く。
+    /// 内容が左（上）へ動く向き（左へスワイプ・ホイールを下へ）で、後ろへ進む。
+    private func onScroll(_ e: NSEvent) {
+        if !e.momentumPhase.isEmpty { return } // 指を離したあとの慣性では動かさない
+        if e.phase == .began { scrollAcc = 0 }
+        let d = abs(e.scrollingDeltaX) > abs(e.scrollingDeltaY) ? e.scrollingDeltaX : e.scrollingDeltaY
+        let unit = 24.0 // トラックパッドで 1 つ動く量（ポイント）。ホイールは 1 目盛りで 1 つ
+        scrollAcc += e.hasPreciseScrollingDeltas ? Double(d) : Double(d) * unit
+        var n = 0
+        while scrollAcc <= -unit { scrollAcc += unit; n += 1 }
+        while scrollAcc >= unit { scrollAcc -= unit; n -= 1 }
+        if n != 0 { step(n) }
+    }
+
     func export() {
         guard isOpen, !busy else { return }
+        stopPlayback()
         let plan: [String: Any]
         do {
             plan = try Bridge.call(["op": "plan", "format": format])
@@ -443,6 +597,7 @@ final class AppModel {
 
     /// 書き出し中に閉じるとき: 中止して、途中のファイル（.part）が消えるまで待つ。仕様: docs/spec/gui.md#ウィンドウを閉じる
     func cancelAndWait() {
+        stopPlayback()
         guard let j = job else { return }
         _ = try? Bridge.call(["op": "cancel", "id": j])
         for _ in 0..<300 {

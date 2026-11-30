@@ -265,8 +265,26 @@ func (s *Session) toKeyframes() {
 // StripPositions は、サムネイル一覧に並べる位置（空の枠は -1）。
 // 仕様: docs/spec/preview.md#サムネイル一覧
 func (s *Session) StripPositions() []int {
-	prev := func(i int) int { return i - 1 } // キーフレームの境界の番号は、そのままキーフレームの順
-	next := func(i int) int { return i + 1 }
+	prev, next := s.stripNav()
+	return ThumbStrip(s.Cur, s.End(), max(s.Side, 1), prev, next)
+}
+
+// PlayStrip は、再生中に時刻 t を再生しているときのサムネイル一覧（滑らかに流すための情報つき）。
+// t の直前のキーフレームを中心にする。
+// 仕様: docs/spec/playback.md#再生と停止
+func (s *Session) PlayStrip(t float64) Slide {
+	c := PosAtOrBefore(s.PosCount(), s.PosT, t)
+	if s.smartOn() {
+		c = s.Frames.KeyAtOrBefore(c)
+	}
+	prev, next := s.stripNav()
+	return SlideStrip(c, s.End(), max(s.Side, 1), prev, next, s.PosT)
+}
+
+// stripNav は、一覧の前後のキーフレームをたどる関数（空なら -1）。
+func (s *Session) stripNav() (prev, next func(int) int) {
+	prev = func(i int) int { return i - 1 } // キーフレームの境界の番号は、そのままキーフレームの順
+	next = func(i int) int { return i + 1 }
 	if s.smartOn() {
 		prev = func(i int) int {
 			if i <= 0 {
@@ -279,7 +297,7 @@ func (s *Session) StripPositions() []int {
 		}
 		next = func(i int) int { return s.Frames.KeyAtOrAfter(i + 1) }
 	}
-	return ThumbStrip(s.Cur, s.End(), max(s.Side, 1), prev, next)
+	return prev, next
 }
 
 // FrameArgs は、位置 i の静止画を幅 wd で取り出す ffmpeg の引数。
@@ -479,11 +497,29 @@ func (s *Session) FilterCaptions(query string) []int {
 	return out
 }
 
-// GoToCaption は、字幕 i の開始時刻に最も近い位置へ移る。
+// GoToCaption は、字幕 i を選んだときの位置（CaptionPos）へ移る。
+// 仕様: docs/spec/captions.md#字幕の一覧から移動
 func (s *Session) GoToCaption(i int) {
 	if i >= 0 && i < len(s.Captions) {
-		s.GoTo(s.NearestPos(s.Captions[i].Start))
+		s.GoTo(CaptionPos(s.Captions[i], s.PosCount(), s.PosT, s.NearestPos))
 	}
+}
+
+// CaptionPos は、字幕 c を選んだときに移る位置。開始時刻以降で最初の位置が、その字幕の表示中
+// （終わりの時刻より前）にあればそこ。無ければ、開始時刻に最も近い位置。
+// 開始時刻に最も近い位置は、開始の少し前（前の字幕の表示中）になることが多く、選んだ字幕と
+// 強調・プレビューの字幕が食い違うため。
+// 仕様: docs/spec/captions.md#字幕の一覧から移動
+func CaptionPos(c core.Caption, n int, posT func(int) float64, nearest func(float64) int) int {
+	if i := sort.Search(n, func(i int) bool { return posT(i) >= c.Start }); i < n && posT(i) < c.End {
+		return i
+	}
+	return nearest(c.Start)
+}
+
+// PosAtOrBefore は、時刻 t 以前で最後の位置（無ければ 0）。
+func PosAtOrBefore(n int, posT func(int) float64, t float64) int {
+	return max(sort.Search(n, func(i int) bool { return posT(i) > t })-1, 0)
 }
 
 // CaptionLine は、字幕の一覧の 1 行（開始時刻と、改行を空白にした本文）。

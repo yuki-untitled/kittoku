@@ -164,8 +164,11 @@ func TestSessionCaptions(t *testing.T) {
 		t.Errorf("空の検索 %v", got)
 	}
 	s.GoToCaption(1)
-	if d := s.PosT(s.Cur) - 3.1; d > 0.26 || d < -0.26 {
+	if d := s.PosT(s.Cur) - 3.1; d > 0.51 || d < 0 {
 		t.Errorf("字幕 2 へ移った位置 %.3f 秒", s.PosT(s.Cur))
+	}
+	if s.CaptionIndex() != 1 { // 選んだ字幕と、強調する字幕が一致する
+		t.Errorf("字幕 2 を選んだあとの強調 %d", s.CaptionIndex())
 	}
 	s.GoTo(s.NearestPos(1.5))
 	if s.CaptionIndex() != 0 {
@@ -177,5 +180,54 @@ func TestSessionCaptions(t *testing.T) {
 	}
 	if l := s.CaptionLine(1); l != "0:00:03.100  いつでも ベスト" {
 		t.Errorf("一覧の行 %q", l)
+	}
+}
+
+func TestCaptionPos(t *testing.T) {
+	// 仕様: docs/spec/captions.md#字幕の一覧から移動
+	ts := []float64{0, 0.5, 1.0, 1.5, 2.0}
+	posT := func(i int) float64 { return ts[i] }
+	nearest := func(x float64) int { return int(x/0.5 + 0.5) }
+	for _, c := range []struct {
+		start, end float64
+		want       int
+	}{
+		{0.6, 2.0, 2}, // 最も近いのは 0.5 秒（開始の前）だが、開始以降の 1.0 秒へ
+		{1.0, 1.2, 2}, // ちょうど開始の位置
+		{1.1, 1.3, 2}, // 開始以降の位置（1.5 秒）は表示が終わったあと → 最も近い位置
+		{2.5, 3.0, 4}, // 開始以降に位置が無い → 最も近い位置（端）
+	} {
+		if got := CaptionPos(core.Caption{Start: c.start, End: c.end}, len(ts), posT, func(x float64) int { return min(nearest(x), len(ts)-1) }); got != c.want {
+			t.Errorf("%.1f〜%.1f 秒の字幕で位置 %d、期待 %d", c.start, c.end, got, c.want)
+		}
+	}
+	if got := PosAtOrBefore(len(ts), posT, 1.4); got != 2 {
+		t.Errorf("1.4 秒以前の位置 %d", got)
+	}
+	if got := PosAtOrBefore(len(ts), posT, -1); got != 0 {
+		t.Errorf("先頭より前 %d", got)
+	}
+}
+
+func TestSessionPlayStrip(t *testing.T) {
+	// 仕様: docs/spec/playback.md#再生と停止（再生中のサムネイル一覧）
+	s := session(t)
+	s.Side = 2
+	sl := s.PlayStrip(s.PosT(5) + 0.2)
+	if !slices.Equal(sl.Pos, []int{3, 4, 5, 6, 7}) || sl.After != 8 {
+		t.Errorf("位置 5 の少しあとの一覧 %v・右から入る %d", sl.Pos, sl.After)
+	}
+	if sl.T0 != s.PosT(5) || sl.T1 != s.PosT(6) {
+		t.Errorf("中央の時刻 %.3f〜%.3f", sl.T0, sl.T1)
+	}
+	// 中央のキーフレームと次のキーフレームの中ほどでは、枠の半分だけずらす
+	if f := sl.Frac((s.PosT(5) + s.PosT(6)) / 2); f < 0.49 || f > 0.51 {
+		t.Errorf("中ほどのずらす量 %.3f", f)
+	}
+	if f := sl.Frac(s.PosT(6) + 1); f != 1 {
+		t.Errorf("次のキーフレームを過ぎたずらす量 %.3f", f)
+	}
+	if s.Cur != 0 {
+		t.Errorf("一覧を求めただけで現在位置が %d に動いた", s.Cur)
 	}
 }

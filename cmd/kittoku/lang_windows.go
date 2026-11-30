@@ -26,13 +26,11 @@ var languages = []struct {
 }
 
 // pushButtons は押しボタンと、その文言の鍵。
-var pushButtons = []int{idFirst, idBack10, idPrev, idNext, idFwd10, idLast, idSetIn, idSetOut, idAddSeg, idPlayer,
-	idDelSeg, idClrSeg, idExport, idCancel}
+// 操作ボタンの行のアイコンのボタンは controls_windows.go で作る。
+var pushButtons = []int{idDelSeg, idClrSeg, idExport, idCancel}
 
 var buttonKeys = map[int]string{
-	idOpen: "btn.open", idFirst: "btn.first", idBack10: "btn.back10", idPrev: "btn.prev", idNext: "btn.next",
-	idFwd10: "btn.fwd10", idLast: "btn.last", idSetIn: "btn.set_in", idSetOut: "btn.set_out", idAddSeg: "btn.add_seg",
-	idPlayer: "btn.player", idDelSeg: "btn.del_seg", idClrSeg: "btn.clear_segs", idExport: "btn.export",
+	idOpen: "btn.open", idDelSeg: "btn.del_seg", idClrSeg: "btn.clear_segs", idExport: "btn.export",
 	idCancel: "btn.cancel", idRadioSep: "radio.separate", idRadioJoin: "radio.join", idModeKeep: "radio.keep",
 	idModeRemove: "radio.remove", idSmart: "smart.toggle",
 }
@@ -123,6 +121,7 @@ func (a *App) applyTexts() {
 	}
 	a.applyConvertTexts()
 	a.applyCaptionTexts()
+	a.updatePlayButton()
 	a.createMenu()
 	a.refreshList()
 	a.updateTitle()

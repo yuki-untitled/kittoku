@@ -210,6 +210,7 @@ func (a *App) nearestBound(t float64) int {
 
 // jumpKey は、スマートカットのとき、前（dir < 0）/ 次（dir > 0）のキーフレームへ移る。
 func (a *App) jumpKey(dir int) {
+	a.stopPlay(false) // 止めた位置を基準に動かす
 	if !a.smart || a.fr == nil {
 		a.step(dir)
 		return

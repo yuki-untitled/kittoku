@@ -18,6 +18,7 @@ struct KittokuApp: App {
                     KeyHandler.install(model)
                     delegate.openPending()
                     Snapshot.runIfRequested(model)
+                    Snapshot.playCheckIfRequested(model)
                 }
         }
         .commands {
@@ -26,6 +27,8 @@ struct KittokuApp: App {
                     .keyboardShortcut("o")
             }
             CommandGroup(after: .sidebar) {
+                Button(model.t("menu.player")) { model.openExternalPlayer() }.disabled(!model.isOpen)
+                Divider()
                 Toggle(model.t("menu.captions").replacingOccurrences(of: "(&C)", with: "").replacingOccurrences(of: "&", with: ""),
                        isOn: Binding(get: { model.showCaptions }, set: { _ in model.toggleCaptions() }))
                 Toggle(model.t("menu.thumbs").replacingOccurrences(of: "(&T)", with: "").replacingOccurrences(of: "&", with: ""),
@@ -114,6 +117,10 @@ enum KeyHandler {
                 return nil
             case 124: // →
                 if cmd { m.jumpKey(1) } else { m.step(shift ? 10 : 1) }
+                return nil
+            case 49: // スペース: 再生 / 停止。仕様: docs/spec/playback.md#再生と停止
+                if cmd { return e }
+                m.togglePlay()
                 return nil
             case 115: // Home
                 m.goTo(0)

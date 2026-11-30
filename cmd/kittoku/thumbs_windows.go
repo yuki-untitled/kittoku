@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"sort"
 	"time"
 	"unsafe"
 
@@ -20,14 +21,21 @@ type stripKey struct {
 
 const stripCacheMax = 300
 
-// stripPositions は、いま一覧に並べる位置（空の枠は -1）。
+// stripPositions は、いま一覧に並べる位置（空の枠は -1）。中心は現在位置。
+// 再生中は、再生している時刻の直前のキーフレームを中心にする（キーフレームを越えるたびに 1 つずつ進む）。
+// 仕様: docs/spec/playback.md#再生と停止
 func (a *App) stripPositions() []int {
 	if !a.need() {
 		return editor.ThumbStrip(0, 0, a.stripSide(), nil, nil)
 	}
-	end := a.posCount() - 1
-	prev := func(i int) int { return i - 1 } // キーフレームの境界の番号は、そのままキーフレームの順
-	next := func(i int) int { return i + 1 }
+	prev, next := a.stripNav()
+	return editor.ThumbStrip(a.stripCenter(), a.posCount()-1, a.stripSide(), prev, next)
+}
+
+// stripNav は、一覧の前後のキーフレームをたどる関数（空なら -1）。
+func (a *App) stripNav() (prev, next func(int) int) {
+	prev = func(i int) int { return i - 1 } // キーフレームの境界の番号は、そのままキーフレームの順
+	next = func(i int) int { return i + 1 }
 	if a.smart && a.fr != nil {
 		prev = func(i int) int {
 			if i <= 0 {
@@ -40,7 +48,26 @@ func (a *App) stripPositions() []int {
 		}
 		next = func(i int) int { return a.fr.KeyAtOrAfter(i + 1) }
 	}
-	return editor.ThumbStrip(a.cur, end, a.stripSide(), prev, next)
+	return prev, next
+}
+
+// playSlide は、再生中の一覧を滑らかに流すための情報（右から入ってくる 1 枚と、ずらす量）。
+// 仕様: docs/spec/playback.md#再生と停止
+func (a *App) playSlide() editor.Slide {
+	prev, next := a.stripNav()
+	return editor.SlideStrip(a.stripCenter(), a.posCount()-1, a.stripSide(), prev, next, a.posT)
+}
+
+// stripCenter は、一覧の中心の位置（再生中は、再生している時刻の直前のキーフレーム）。
+func (a *App) stripCenter() int {
+	if a.play == nil {
+		return a.cur
+	}
+	c := editor.PosAtOrBefore(a.posCount(), a.posT, a.playT)
+	if a.smart && a.fr != nil {
+		c = a.fr.KeyAtOrBefore(c)
+	}
+	return c
 }
 
 // videoAspect は、映像の表示の縦横比（幅 / 高さ）。プレビューを取得するまでは 16:9 とみなす。
@@ -102,7 +129,19 @@ func (a *App) startStrip() {
 	}
 	var jobs []job
 	wd := max(160, int(float64(a.rcStrip.Bottom-a.rcStrip.Top)*a.videoAspect()))
-	for _, p := range a.stripPositions() {
+	ps := a.stripPositions()
+	mid := len(ps) / 2
+	order := make([]int, len(ps)) // 中央から外側の順に取得する（再生中に一覧が進んでも、中央が先に出る）
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(x, y int) bool { return max(order[x]-mid, mid-order[x]) < max(order[y]-mid, mid-order[y]) })
+	if a.play != nil { // 再生中は、右から入ってくる 1 枚も取得する
+		ps = append(ps, a.playSlide().After)
+		order = append(order, len(ps)-1)
+	}
+	for _, i := range order {
+		p := ps[i]
 		k := stripKey{a.smart, p}
 		if _, ok := a.stripImgs[k]; p >= 0 && !ok {
 			jobs = append(jobs, job{k, a.frameArgs(p)(a.info.Path, wd)})
@@ -131,6 +170,7 @@ func (a *App) startStrip() {
 }
 
 // stripCell は、一覧の k 番目の枠（映像の縦横比。並び全体を一覧の中央に寄せる）。
+// 再生中は、再生の時刻に合わせて左へずらす（滑らかに流れる）。
 func (a *App) stripCell(k int) RECT {
 	r := a.rcStrip
 	gap := a.S(6)
@@ -138,6 +178,9 @@ func (a *App) stripCell(k int) RECT {
 	cw := int(float64(r.Bottom-r.Top) * a.videoAspect())
 	total := n*cw + (n-1)*gap
 	x := int(r.Left) + (int(r.Right-r.Left)-total)/2 + k*(cw+gap)
+	if a.play != nil {
+		x -= int(a.playSlide().Frac(a.playT) * float64(cw+gap))
+	}
 	return RECT{int32(x), r.Top, int32(x + cw), r.Bottom}
 }
 
@@ -152,7 +195,15 @@ func (a *App) drawStrip(dc uintptr) {
 		return
 	}
 	side := a.stripSide()
-	for k, p := range a.stripPositions() {
+	ps := a.stripPositions()
+	if a.play != nil { // 再生中は、右から入ってくる 1 枚を足し、一覧の外にはみ出した分は描かない
+		ps = append(ps, a.playSlide().After)
+		call(pSaveDC, dc)
+		defer call(pRestoreDC, dc, ^uintptr(0)) // -1: 直前に保存した状態
+		r := a.rcStrip
+		call(pIntersectClipRect, dc, uintptr(r.Left), uintptr(r.Top), uintptr(r.Right), uintptr(r.Bottom))
+	}
+	for k, p := range ps {
 		c := a.stripCell(k)
 		if p < 0 {
 			fillRect(dc, int(c.Left), int(c.Top), int(c.Right), int(c.Bottom), rgb(60, 60, 60)) // 空の枠
@@ -211,4 +262,27 @@ func (a *App) toggleThumbs() {
 	a.createMenu()
 	a.relayout()
 	a.startStrip()
+}
+
+// onWheel は、サムネイル一覧・タイムラインの上でのホイール（縦）と、横のスクロール（ホイールの傾け・
+// タッチパッドの横スワイプ）で、← / → と同じだけ動く。量をためて、1 目盛り（120）ごとに 1 つ動く
+// （タッチパッドは少しずつ届くため）。後ろへ進むのは、ホイールを下へ回したとき・右へスクロールしたとき。
+// 仕様: docs/spec/gui.md#位置の移動すべてキーフレーム単位
+func (a *App) onWheel(horiz bool, delta int, lp uintptr) {
+	pt := POINT{int32(int16(lp & 0xFFFF)), int32(int16((lp >> 16) & 0xFFFF))} // 画面の座標
+	call(pScreenToClient, a.hwnd, uintptr(unsafe.Pointer(&pt)))
+	in := func(r RECT) bool { return pt.X >= r.Left && pt.X < r.Right && pt.Y >= r.Top && pt.Y < r.Bottom }
+	if !a.need() || !(in(a.rcTL) || (a.showThumbs && in(a.rcStrip))) {
+		a.wheelAcc = 0
+		return
+	}
+	if !horiz {
+		delta = -delta // 縦のホイールは、手前（下）へ回すと負
+	}
+	a.wheelAcc += delta
+	n := a.wheelAcc / 120
+	a.wheelAcc -= n * 120
+	if n != 0 {
+		a.step(n)
+	}
 }

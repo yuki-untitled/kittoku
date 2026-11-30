@@ -179,6 +179,21 @@ func (b *bridge) handle(r request) (any, error) {
 		return b.captionList(r.Query), nil
 	case "captionGo":
 		s.GoToCaption(r.Index)
+	case "playArgs": // 再生のための ffmpeg の引数。仕様: docs/spec/playback.md
+		if b.ffmpeg == "" {
+			return nil, errors.New(i18n.T("preview.no_ffmpeg"))
+		}
+		w, h := int(r.W)/2*2, int(r.H)/2*2
+		return map[string]any{"ffmpeg": b.ffmpeg, "fps": editor.PlayFPS, "rate": editor.PlayAudioRate, "w": w, "h": h,
+			"video": editor.PlayVideoArgs(s.Info.Path, r.T, w, h), "audio": editor.PlayAudioArgs(s.Info.Path, r.T)}, nil
+	case "playAt": // 再生中の時刻 t の字幕と、サムネイル一覧に並べる位置（現在位置は動かさない）
+		// 仕様: docs/spec/playback.md#再生と停止
+		var screen *core.CaptionScreen
+		if i := core.CaptionAt(s.Captions, r.T); i >= 0 {
+			screen = s.Captions[i].Screen
+		}
+		sl := s.PlayStrip(r.T)
+		return map[string]any{"screen": screen, "strip": sl.Pos, "after": sl.After, "t0": sl.T0, "t1": sl.T1}, nil
 	case "stripLayout": // サムネイル一覧の大きさから、並べる数を決める。仕様: docs/spec/preview.md#サムネイル一覧
 		s.Side = editor.StripSide(r.W, r.H, r.Aspect, r.Gap)
 	case "plan":

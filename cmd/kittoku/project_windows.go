@@ -64,6 +64,8 @@ func (a *App) createMenu() {
 	}
 
 	view := call(pCreatePopupMenu)
+	add(view, mfString, idMenuPlayer, i18n.T("menu.player")) // 仕様: docs/spec/gui.md#外部プレーヤーで確認
+	call(pAppendMenuW, view, mfSeparator, 0, 0)
 	thumbs := uintptr(mfString)
 	if a.showThumbs {
 		thumbs |= mfChecked

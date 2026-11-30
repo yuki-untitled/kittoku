@@ -70,3 +70,57 @@ func ThumbStrip(cur, end, side int, prev, next func(int) int) []int {
 	}
 	return out
 }
+
+// Slide は、再生中のサムネイル一覧を、再生の時刻に合わせて横に滑らかに流すための情報。
+// Pos を Frac(t) 枠ぶん左へずらして描き、空いた右端に After を描く。Frac が 1 になる時刻（T1）で
+// 一覧が 1 つ進み、Frac は 0 に戻るので、つなぎ目なく流れる。
+// 仕様: docs/spec/playback.md#再生と停止
+type Slide struct {
+	Pos    []int   // 並べる位置（ThumbStrip と同じ。中央は再生している時刻の直前のキーフレーム）
+	After  int     // 右端の次の位置（右から入ってくる 1 枚。無ければ -1）
+	T0, T1 float64 // 中央のキーフレームの時刻と、その次のキーフレームの時刻
+}
+
+// SlideStrip は、中央を c にしたときの Slide。
+func SlideStrip(c, end, side int, prev, next func(int) int, posT func(int) float64) Slide {
+	sl := Slide{Pos: ThumbStrip(c, end, side, prev, next), After: -1}
+	if last := sl.Pos[len(sl.Pos)-1]; last >= 0 {
+		if n := next(last); n >= 0 && n < end {
+			sl.After = n
+		}
+	}
+	sl.T0, sl.T1 = posT(c), posT(c)
+	if c < end {
+		sl.T1 = posT(min(max(next(c), c+1), end))
+	}
+	return sl
+}
+
+// Frac は、時刻 t で一覧を左へずらす量（枠 1 つ分を 1 とする。0〜1）。
+func (sl Slide) Frac(t float64) float64 {
+	if sl.T1 <= sl.T0 {
+		return 0
+	}
+	return min(max((t-sl.T0)/(sl.T1-sl.T0), 0), 1)
+}
+
+// PlayFPS は、再生で取り出す映像のフレームレート（地デジのインターレース解除後と同じ 29.97）。
+// 一定の速さで取り出すことで、k 枚目の時刻を「始めの時刻 + k / PlayFPS」と決められる。
+const PlayFPS = 30000.0 / 1001
+
+// PlayVideoArgs は、時刻 t から、幅 wd・高さ ht の RGB の生の映像を標準出力へ流し続ける ffmpeg の引数。
+// 仕様: docs/spec/playback.md#再生と停止
+func PlayVideoArgs(path string, t float64, wd, ht int) []string {
+	vf := fmt.Sprintf("%s,fps=30000/1001,scale=%d:%d,setsar=1", Deint, wd, ht)
+	return []string{"-v", "error", "-ss", fmt.Sprintf("%.3f", t), "-i", path, "-map", "0:v:0", "-an", "-sn", "-dn",
+		"-vf", vf, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"}
+}
+
+// PlayAudioRate は、再生で取り出す音声の標本化周波数。
+const PlayAudioRate = 48000
+
+// PlayAudioArgs は、時刻 t から、最初の音声（主音声）を 48kHz・ステレオ・32 ビット浮動小数（左右交互）で標準出力へ流し続ける ffmpeg の引数。
+func PlayAudioArgs(path string, t float64) []string {
+	return []string{"-v", "error", "-ss", fmt.Sprintf("%.3f", t), "-i", path, "-map", "0:a:0", "-vn", "-sn", "-dn",
+		"-ac", "2", "-ar", fmt.Sprint(PlayAudioRate), "-f", "f32le", "-"}
+}

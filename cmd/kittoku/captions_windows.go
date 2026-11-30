@@ -11,6 +11,7 @@ import (
 
 	"github.com/yuki-untitled/kittoku/core"
 	"github.com/yuki-untitled/kittoku/i18n"
+	"github.com/yuki-untitled/kittoku/internal/editor"
 )
 
 var (
@@ -32,50 +33,21 @@ func getText(h uintptr) string {
 }
 
 const (
-	bsPushLike   = 0x1000
 	lbsNotify    = 0x0001
 	enChange     = 0x0300
 	lbnSelChange = 1
 	esAutoHScrl  = 0x0080
 )
 
-// createCaptionControls は、「区間」「字幕」のタブ（押しボタン型のラジオ）、検索欄、字幕の一覧を作る。
+// createCaptionControls は、字幕の欄（検索欄と一覧）を作る。
 func (a *App) createCaptionControls() {
-	a.btn[idTabSegs] = a.mk("BUTTON", "", bsAutoRadio|bsPushLike|wsGroup|wsTabStop, idTabSegs)
-	a.btn[idTabCaps] = a.mk("BUTTON", "", bsAutoRadio|bsPushLike, idTabCaps)
-	sendMsg(a.btn[idTabSegs], bmSetCheck, 1, 0)
 	a.edSearch = a.mk("EDIT", "", wsBorder|wsTabStop|esAutoHScrl, idCapSearch)
 	a.capList = a.mk("LISTBOX", "", wsBorder|wsVScroll|lbsNoIntHeight|lbsNotify, idCapList)
-	a.showCaptionTab(false)
 }
 
 func (a *App) applyCaptionTexts() {
-	setText(a.btn[idTabSegs], i18n.T("tab.segments"))
-	setText(a.btn[idTabCaps], i18n.T("tab.captions"))
 	call(pSendMessageW, a.edSearch, 0x1501 /* EM_SETCUEBANNER */, 1, uintptr(unsafe.Pointer(w16(i18n.T("captions.search")))))
 	a.refreshCaptionList()
-}
-
-// showCaptionTab は、区間リストと字幕の一覧を切り替える。
-// 仕様: docs/spec/captions.md#字幕の一覧から移動
-func (a *App) showCaptionTab(caps bool) {
-	a.capTab = caps
-	on, off := uintptr(5), uintptr(0) // SW_SHOW / SW_HIDE
-	if !caps {
-		on, off = off, on
-	}
-	for _, h := range []uintptr{a.capList, a.edSearch} {
-		call(pShowWindow, h, on)
-	}
-	for _, h := range []uintptr{a.list, a.btn[idDelSeg], a.btn[idClrSeg]} {
-		call(pShowWindow, h, off)
-	}
-	c, s := uintptr(0), uintptr(1)
-	if caps {
-		c, s = 1, 0
-	}
-	sendMsg(a.btn[idTabCaps], bmSetCheck, c, 0)
-	sendMsg(a.btn[idTabSegs], bmSetCheck, s, 0)
 }
 
 // loadCaptions は、開いた録画の字幕を裏で読む（ファイルを開く時間を延ばさないため）。
@@ -140,13 +112,14 @@ func (a *App) syncCaptionSel() {
 	sendMsg(a.capList, lbSetCurSel, uintptr(row), 0)
 }
 
-// onCaptionSelect は、一覧の字幕を選んだとき、その開始時刻に最も近い位置へ移る。
+// onCaptionSelect は、一覧の字幕を選んだとき、その字幕の表示中の位置（editor.CaptionPos）へ移る。
+// 仕様: docs/spec/captions.md#字幕の一覧から移動
 func (a *App) onCaptionSelect() {
 	r := int(int32(sendMsg(a.capList, lbGetCurSel, 0, 0)))
 	if r < 0 || r >= len(a.capRows) || !a.need() {
 		return
 	}
-	a.goTo(a.nearestPos(a.captions[a.capRows[r]].Start))
+	a.goTo(editor.CaptionPos(a.captions[a.capRows[r]], a.posCount(), a.posT, a.nearestPos))
 }
 
 // captionIndex は、現在位置の時刻に表示されている字幕の番号（無ければ -1）。
@@ -154,7 +127,7 @@ func (a *App) captionIndex() int {
 	if !a.need() {
 		return -1
 	}
-	return core.CaptionAt(a.captions, a.posT(a.cur))
+	return core.CaptionAt(a.captions, a.displayT()) // 再生中は再生している時刻の字幕
 }
 
 // drawCaption は、現在位置の字幕を、テレビと同じ見た目（位置・大きさ・色・背景・ルビ・外字の絵）でプレビューに重ねる。

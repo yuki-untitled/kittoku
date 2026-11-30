@@ -134,3 +134,29 @@ func TestPreviewFrameExact(t *testing.T) {
 		}
 	}
 }
+
+// 再生: 映像は 29.97 枚 / 秒の決めた大きさの生の画素、音声は 48kHz ステレオで流れる。
+// 仕様: docs/spec/playback.md#受入基準
+func TestPlayArgs(t *testing.T) {
+	ff := needFFmpeg(t)
+	src := filepath.Join(t.TempDir(), "in.ts")
+	if out, err := exec.Command(ff, "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=720x480:rate=30000/1001",
+		"-f", "lavfi", "-i", "sine=f=440:sample_rate=48000", "-t", "4", "-c:v", "mpeg2video", "-c:a", "mp2", "-f", "mpegts", src).CombinedOutput(); err != nil {
+		t.Skipf("合成映像を作れない: %v %s", err, out)
+	}
+	v, err := exec.Command(ff, PlayVideoArgs(src, 1, 320, 180)...).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	frames := len(v) / (320 * 180 * 3)
+	if len(v)%(320*180*3) != 0 || frames < 85 || frames > 95 { // 3 秒 × 29.97
+		t.Errorf("映像 %d バイト（%d 枚）", len(v), frames)
+	}
+	a, err := exec.Command(ff, PlayAudioArgs(src, 1)...).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sec := float64(len(a)) / (PlayAudioRate * 2 * 4); sec < 2.9 || sec > 3.1 {
+		t.Errorf("音声 %.2f 秒", sec)
+	}
+}
