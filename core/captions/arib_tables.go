@@ -28,7 +28,7 @@
 //
 // 仕様: docs/spec/captions.md#読み取る字幕
 
-package core
+package captions
 
 // 英数字（中型のとき。半角）
 var aribAlnumHalf = [...]rune{

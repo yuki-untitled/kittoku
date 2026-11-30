@@ -1,4 +1,4 @@
-package core
+package captions
 
 // ARIB 字幕の 8 単位符号（ARIB STD-B24 第 1 編 第 2 部）を読み、本文と、テレビと同じに描くための配置を作る。
 // libaribcaption（https://github.com/xqq/libaribcaption、MIT ライセンス）の decoder_impl.cpp の決まりを Go に移したもの。

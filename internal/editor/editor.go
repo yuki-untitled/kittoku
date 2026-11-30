@@ -6,6 +6,9 @@ package editor
 import (
 	"errors"
 	"fmt"
+	"github.com/yuki-untitled/kittoku/core/captions"
+	"github.com/yuki-untitled/kittoku/core/project"
+	"github.com/yuki-untitled/kittoku/core/smartcut"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -19,7 +22,7 @@ import (
 type Session struct {
 	Info   *core.TSInfo
 	Bounds []core.KF
-	Frames *core.Frames // スマートカットのフレームの一覧（読むまでは nil）
+	Frames *smartcut.Frames // スマートカットのフレームの一覧（読むまでは nil）
 
 	Cur, In, Out int
 	Segs         [][2]int
@@ -28,7 +31,7 @@ type Session struct {
 	// Smart: スマートカット。仕様: docs/spec/smart-cut.md
 	Smart bool
 	// Captions: 字幕（読み終わるまでは nil。CaptionsLoaded で区別する）。仕様: docs/spec/captions.md
-	Captions       []core.Caption
+	Captions       []captions.Caption
 	CaptionsLoaded bool
 	// Side: サムネイル一覧の、現在位置の片側に並べる枚数（画面の幅から決める）。仕様: docs/spec/preview.md#サムネイル一覧
 	Side int
@@ -185,7 +188,7 @@ func (s *Session) SizeOf(a, b int) int64 {
 // SmartReason は、スマートカットを使えないときの理由（使えるなら ""）。
 // 仕様: docs/spec/smart-cut.md#対応する映像
 func (s *Session) SmartReason(ffmpeg string) string {
-	if err := core.SmartSupported(s.Info); err != nil {
+	if err := smartcut.SmartSupported(s.Info); err != nil {
 		return err.Error()
 	}
 	if ffmpeg == "" {
@@ -399,16 +402,16 @@ func PlanJobs(out string, ranges [][2]int, join bool) []Job {
 
 // Project は、いまの状態をプロジェクトにする（出力の設定は呼ぶ側で入れる）。
 // 仕様: docs/spec/project-file.md#保存する内容
-func (s *Session) Project() *core.Project {
-	p := &core.Project{Mode: core.ModeKeep, Smart: s.smartOn()}
+func (s *Session) Project() *project.Project {
+	p := &project.Project{Mode: project.ModeKeep, Smart: s.smartOn()}
 	if s.Remove {
-		p.Mode = core.ModeRemove
+		p.Mode = project.ModeRemove
 	}
 	for _, g := range s.Segs {
 		if p.Smart {
-			p.Segments = append(p.Segments, core.NewFrameSegment(s.Frames, g[0], g[1]))
+			p.Segments = append(p.Segments, project.NewFrameSegment(s.Frames, g[0], g[1]))
 		} else {
-			p.Segments = append(p.Segments, core.NewSegment(s.Bounds, g[0], g[1]))
+			p.Segments = append(p.Segments, project.NewSegment(s.Bounds, g[0], g[1]))
 		}
 	}
 	return p
@@ -416,8 +419,8 @@ func (s *Session) Project() *core.Project {
 
 // ApplyProject は、プロジェクトの区間とモードを戻す。スマートカットのプロジェクトなら、先に Frames を読んでおく。
 // 仕様: docs/spec/project-file.md#読み込み
-func (s *Session) ApplyProject(p *core.Project) {
-	s.Remove = p.Mode == core.ModeRemove
+func (s *Session) ApplyProject(p *project.Project) {
+	s.Remove = p.Mode == project.ModeRemove
 	if p.Smart && s.Frames != nil {
 		s.Smart = true
 		s.Segs = p.FrameRanges(s.Frames)
@@ -480,17 +483,17 @@ func (s *Session) SelText() string {
 // CaptionIndex は、現在位置の時刻に表示されている字幕の番号（無ければ -1）。
 // 仕様: docs/spec/captions.md#プレビューに重ねる
 func (s *Session) CaptionIndex() int {
-	return core.CaptionAt(s.Captions, s.PosT(s.Cur))
+	return captions.CaptionAt(s.Captions, s.PosT(s.Cur))
 }
 
 // FilterCaptions は、query を含む字幕の番号（query が空ならすべて）。
 // 大文字・小文字、全角・半角、ひらがな・カタカナの違いは区別しない。
 // 仕様: docs/spec/captions.md#字幕の一覧から移動
 func (s *Session) FilterCaptions(query string) []int {
-	q := strings.TrimSpace(core.FoldForSearch(query))
+	q := strings.TrimSpace(captions.FoldForSearch(query))
 	var out []int
 	for i, c := range s.Captions {
-		if q == "" || strings.Contains(core.FoldForSearch(c.Text), q) {
+		if q == "" || strings.Contains(captions.FoldForSearch(c.Text), q) {
 			out = append(out, i)
 		}
 	}
@@ -510,7 +513,7 @@ func (s *Session) GoToCaption(i int) {
 // 開始時刻に最も近い位置は、開始の少し前（前の字幕の表示中）になることが多く、選んだ字幕と
 // 強調・プレビューの字幕が食い違うため。
 // 仕様: docs/spec/captions.md#字幕の一覧から移動
-func CaptionPos(c core.Caption, n int, posT func(int) float64, nearest func(float64) int) int {
+func CaptionPos(c captions.Caption, n int, posT func(int) float64, nearest func(float64) int) int {
 	if i := sort.Search(n, func(i int) bool { return posT(i) >= c.Start }); i < n && posT(i) < c.End {
 		return i
 	}

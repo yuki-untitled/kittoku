@@ -38,7 +38,7 @@ case "$target" in
     name="kittoku-$ver-windows-$label"
     dir="$work/$name"
     mkdir -p "$dir"
-    GOOS=windows GOARCH=$arch go build -trimpath -ldflags "-H windowsgui -s -w $ldver" -o "$dir/kittoku.exe" ./cmd/kittoku
+    GOOS=windows GOARCH=$arch go build -trimpath -ldflags "-H windowsgui -s -w $ldver" -o "$dir/kittoku.exe" ./windows
     GOOS=windows GOARCH=$arch go build -trimpath -ldflags "-s -w $ldver" -o "$dir/kittoku-cli.exe" ./cmd/kittoku-cli
     tools/fetch-ffmpeg.sh "$target" "$dir" >/dev/null
     cp "${docs[@]}" "$dir/"
@@ -70,7 +70,7 @@ case "$target" in
     echo "$dist/$name.dmg"
     ;;
   *)
-    echo "対象が違います: $target（windows-amd64 / windows-arm64 / macos）" >&2
+    echo "対象が違います: ${target}（windows-amd64 / windows-arm64 / macos）" >&2
     exit 2
     ;;
 esac

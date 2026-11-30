@@ -1,7 +1,10 @@
-package core
+package convert
 
 import (
 	"context"
+	"github.com/yuki-untitled/kittoku/core"
+	"github.com/yuki-untitled/kittoku/core/captions"
+	"github.com/yuki-untitled/kittoku/internal/testts"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,17 +18,17 @@ import (
 // 仕様: docs/spec/convert.md#受入基準
 
 func TestConvert_Samples(t *testing.T) {
-	ss := mpeg2Samples(t)
+	ss := testts.MPEG2Samples(t)
 	for _, s := range ss {
 		if st, err := os.Stat(s.Path); err != nil || st.Size() > 300<<20 {
 			continue // 切れ端だけ（元の録画は長すぎる）
 		}
 		t.Run(s.Name, func(t *testing.T) {
-			info, err := Scan(s.Path, nil, nil)
+			info, err := core.Scan(s.Path, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			r := []TimeRange{{0, info.Duration}}
+			r := []core.TimeRange{{Start: 0, End: info.Duration}}
 			dir := t.TempDir()
 			sizes := map[string]int64{}
 			for _, codec := range []string{"h264", "av1"} {
@@ -72,17 +75,17 @@ func firstLine(s string) string {
 // 受入基準 6（captions.md）: 字幕のある録画を区間で MP4 にすると、字幕トラックが 1 本入り、時刻が区間に合わせてずれる。
 // 仕様: docs/spec/captions.md#受入基準
 func TestConvert_CaptionsSample(t *testing.T) {
-	ss := sampletest.Filter(t, mpeg2Samples(t), "切れ端", func(s sampletest.Sample) bool {
+	ss := sampletest.Filter(t, testts.MPEG2Samples(t), "切れ端", func(s sampletest.Sample) bool {
 		st, err := os.Stat(s.Path)
 		return err == nil && st.Size() < 300<<20
 	})
 	for _, s := range ss {
-		info, err := Scan(s.Path, nil, nil)
+		info, err := core.Scan(s.Path, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		cs, _ := ReadCaptions(info, nil)
-		var c *Caption
+		cs, _ := captions.ReadCaptions(info, nil)
+		var c *captions.Caption
 		for i := range cs {
 			if cs[i].Start > 5 && cs[i].End < info.Duration-5 {
 				c = &cs[i]
@@ -92,9 +95,9 @@ func TestConvert_CaptionsSample(t *testing.T) {
 		if c == nil {
 			continue // 字幕の無い切れ端
 		}
-		r := TimeRange{c.Start - 3, c.End + 2}
+		r := core.TimeRange{Start: c.Start - 3, End: c.End + 2}
 		out := filepath.Join(t.TempDir(), "c.mp4")
-		res, err := Convert(context.Background(), info, []TimeRange{r}, out, ConvertOptions{FFmpeg: "ffmpeg", Quality: "small"}, nil)
+		res, err := Convert(context.Background(), info, []core.TimeRange{r}, out, ConvertOptions{FFmpeg: "ffmpeg", Quality: "small"}, nil)
 		if err != nil {
 			t.Fatalf("%s: %v", s.Name, err)
 		}

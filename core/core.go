@@ -14,16 +14,26 @@ import (
 )
 
 const (
-	syncByte     = 0x47
-	chunkPackets = 16384
-	pesScanLimit = 6144
-	vtMPEG1      = 0x01
-	vtMPEG2      = 0x02
-	vtH264       = 0x1B
-	vtHEVC       = 0x24
+	SyncByte     = 0x47
+	ChunkPackets = 16384
+	PESScanLimit = 6144
+	VTMPEG1      = 0x01
+	VTMPEG2      = 0x02
+	VTH264       = 0x1B
+	VTHEVC       = 0x24
 )
 
 var ErrCancel = errors.New("cancel")
+
+// Version は kittoku のバージョン。プロジェクトファイルに記録し、配布パッケージを作るときに
+// -ldflags "-X github.com/yuki-untitled/kittoku/core.Version=…" で入れる。
+var Version = "0.1.0-dev"
+
+// PTS33 は、PTS（33 ビット）が一周する値。PTS を比べるときは、この値で割った余りを使う。
+const PTS33 = int64(1) << 33
+
+// TimeRange は、時刻（秒。キーフレームの時刻と同じ基準）の区間 [Start, End)。
+type TimeRange struct{ Start, End float64 }
 
 type KF struct {
 	Pkt int64
@@ -55,15 +65,18 @@ type TSInfo struct {
 	pcrVal    []int64 // 対応するPCR(27MHz, 巻き戻し展開済み・単調非減少)
 }
 
+// PCRPackets は、PCR を含むパケットの番号（昇順）。スマートカットが、作り直した区間の時刻をつなぐのに使う。
+func (i *TSInfo) PCRPackets() []int64 { return i.pcrPkt }
+
 func (i *TSInfo) CodecName() string {
 	switch i.VideoType {
-	case vtMPEG1:
+	case VTMPEG1:
 		return "MPEG-1"
-	case vtMPEG2:
+	case VTMPEG2:
 		return "MPEG-2"
-	case vtH264:
+	case VTH264:
 		return "H.264"
-	case vtHEVC:
+	case VTHEVC:
 		return "HEVC"
 	}
 	return "?"
@@ -104,7 +117,7 @@ func detectFormat(path string) (psize, hdr int, origin int64, err error) {
 			}
 			ok := true
 			for k := 0; k < 8; k++ {
-				if head[o+k*ps] != syncByte {
+				if head[o+k*ps] != SyncByte {
 					ok = false
 					break
 				}
@@ -126,12 +139,12 @@ func detectFormat(path string) (psize, hdr int, origin int64, err error) {
 
 // ---------------- PSI ----------------
 
-type section struct {
+type Section struct {
 	buf    []byte
 	active bool
 }
 
-func (s *section) feed(pusi bool, payload []byte) []byte {
+func (s *Section) Feed(pusi bool, payload []byte) []byte {
 	if pusi {
 		if len(payload) == 0 {
 			return nil
@@ -157,8 +170,8 @@ func (s *section) feed(pusi bool, payload []byte) []byte {
 	return nil
 }
 
-// payloadOf: o は TSパケット(188byte)の先頭
-func payloadOf(buf []byte, o int) []byte {
+// PayloadOf: o は TSパケット(188byte)の先頭
+func PayloadOf(buf []byte, o int) []byte {
 	afc := (buf[o+3] >> 4) & 3
 	switch afc {
 	case 1:
@@ -222,7 +235,7 @@ func parsePMT(sec []byte) (int, []esInfo) {
 
 // ---------------- PES / keyframe ----------------
 
-func parsePES(d []byte) (pts int64, has bool, es []byte) {
+func ParsePES(d []byte) (pts int64, has bool, es []byte) {
 	if len(d) < 9 || d[0] != 0 || d[1] != 0 || d[2] != 1 {
 		return 0, false, nil
 	}
@@ -352,11 +365,11 @@ func isKeyHEVC(es []byte) bool {
 // 仕様: docs/spec/ts-input.md#キーフレームの検出
 func isKey(vt byte, es []byte) bool {
 	switch vt {
-	case vtMPEG1, vtMPEG2:
+	case VTMPEG1, VTMPEG2:
 		return isKeyMPEG2(es)
-	case vtH264:
+	case VTH264:
 		return isKeyH264(es)
-	case vtHEVC:
+	case VTHEVC:
 		return isKeyHEVC(es)
 	}
 	return false
@@ -392,22 +405,22 @@ func Scan(path string, progress func(float64), cancel func() bool) (*TSInfo, err
 	pb := make([]byte, psize*60000)
 	n, _ := io.ReadFull(f, pb)
 	pb = pb[:n]
-	patAsm := &section{}
-	pmtAsm := map[int]*section{}
+	patAsm := &Section{}
+	pmtAsm := map[int]*Section{}
 	programs := map[int]int{}
 	pmtStreams := map[int][]esInfo{}
 	pmtPCR := map[int]int{}
 	counts := map[int]int{}
 	for i := 0; i+psize <= len(pb); i += psize {
 		o := i + hdr
-		if pb[o] != syncByte {
+		if pb[o] != SyncByte {
 			continue
 		}
 		pid := int(pb[o+1]&0x1F)<<8 | int(pb[o+2])
 		counts[pid]++
 		pusi := pb[o+1]&0x40 != 0
 		if pid == 0 {
-			if sec := patAsm.feed(pusi, payloadOf(pb, o)); sec != nil {
+			if sec := patAsm.Feed(pusi, PayloadOf(pb, o)); sec != nil {
 				programs = parsePAT(sec)
 			}
 		} else {
@@ -421,10 +434,10 @@ func Scan(path string, progress func(float64), cancel func() bool) (*TSInfo, err
 			if isPMT {
 				a := pmtAsm[pid]
 				if a == nil {
-					a = &section{}
+					a = &Section{}
 					pmtAsm[pid] = a
 				}
-				if sec := a.feed(pusi, payloadOf(pb, o)); sec != nil {
+				if sec := a.Feed(pusi, PayloadOf(pb, o)); sec != nil {
 					pmtPCR[pid], pmtStreams[pid] = parsePMT(sec)
 				}
 			}
@@ -437,7 +450,7 @@ func Scan(path string, progress func(float64), cancel func() bool) (*TSInfo, err
 	var cands []cand
 	for ppid, ss := range pmtStreams {
 		for _, e := range ss {
-			if e.stype == vtMPEG1 || e.stype == vtMPEG2 || e.stype == vtH264 || e.stype == vtHEVC {
+			if e.stype == VTMPEG1 || e.stype == VTMPEG2 || e.stype == VTH264 || e.stype == VTHEVC {
 				cands = append(cands, cand{counts[e.pid], e.pid, ppid, e.stype})
 			}
 		}
@@ -474,7 +487,7 @@ func Scan(path string, progress func(float64), cancel func() bool) (*TSInfo, err
 		if curPkt < 0 {
 			return
 		}
-		pts, has, es := parsePES(curBuf)
+		pts, has, es := ParsePES(curBuf)
 		if has {
 			if haveLast && pts+off < lastU-(1<<32) {
 				off += 1 << 33
@@ -495,13 +508,13 @@ func Scan(path string, progress func(float64), cancel func() bool) (*TSInfo, err
 	}
 
 	f.Seek(info.Origin, io.SeekStart)
-	buf := make([]byte, chunkPackets*psize)
+	buf := make([]byte, ChunkPackets*psize)
 	var done int64
 	for done < info.Total {
 		if cancel != nil && cancel() {
 			return nil, ErrCancel
 		}
-		want := int64(chunkPackets)
+		want := int64(ChunkPackets)
 		if info.Total-done < want {
 			want = info.Total - done
 		}
@@ -512,7 +525,7 @@ func Scan(path string, progress func(float64), cancel func() bool) (*TSInfo, err
 		}
 		for i := 0; i < cnt; i++ {
 			o := i*psize + hdr
-			if buf[o] != syncByte {
+			if buf[o] != SyncByte {
 				continue
 			}
 			b1 := buf[o+1]
@@ -543,12 +556,12 @@ func Scan(path string, progress func(float64), cancel func() bool) (*TSInfo, err
 				if buf[o+3]&0xC0 != 0 {
 					info.Scrambled = true
 				}
-				pl := payloadOf(buf, o)
+				pl := PayloadOf(buf, o)
 				if b1&0x40 != 0 {
 					finalize()
 					curPkt = done + int64(i)
 					curBuf = append(curBuf[:0], pl...)
-				} else if curPkt >= 0 && len(curBuf) < pesScanLimit {
+				} else if curPkt >= 0 && len(curBuf) < PESScanLimit {
 					curBuf = append(curBuf, pl...)
 				}
 			} else if pid == 0 || pid == ppid {
@@ -583,7 +596,7 @@ func Scan(path string, progress func(float64), cancel func() bool) (*TSInfo, err
 // ---------------- export ----------------
 
 // 仕様: docs/spec/cut-export.md#再生できるようにするための処理
-func psiPackets(info *TSInfo, src *os.File, start int64) ([][]byte, error) {
+func PSIPackets(info *TSInfo, src *os.File, start int64) ([][]byte, error) {
 	var out [][]byte
 	for _, pid := range []int{0, info.PMTPID} {
 		ent := info.psi[pid]
@@ -623,16 +636,16 @@ func psiPackets(info *TSInfo, src *os.File, start int64) ([][]byte, error) {
 	return out, nil
 }
 
-// atsTable: パケット番号 → 27MHz時刻 の補間器(M2TSのATS生成用)
+// ATSTable: パケット番号 → 27MHz時刻 の補間器(M2TSのATS生成用)
 // 仕様: docs/spec/cut-export.md#出力形式
-type atsTable struct {
+type ATSTable struct {
 	pkt []int64
 	val []int64
 	k   int
 }
 
-func newATS(info *TSInfo) *atsTable {
-	t := &atsTable{pkt: info.pcrPkt, val: info.pcrVal}
+func NewATS(info *TSInfo) *ATSTable {
+	t := &ATSTable{pkt: info.pcrPkt, val: info.pcrVal}
 	if len(t.pkt) < 2 || t.pkt[len(t.pkt)-1] == t.pkt[0] {
 		// PCRが無い: ビットレート一定と仮定
 		dur := info.Duration
@@ -647,7 +660,7 @@ func newATS(info *TSInfo) *atsTable {
 	return t
 }
 
-func (t *atsTable) at(p int64) int64 {
+func (t *ATSTable) At(p int64) int64 {
 	n := len(t.pkt)
 	if p <= t.pkt[0] {
 		// 先頭より前: 最初の区間の傾きで外挿
@@ -670,7 +683,7 @@ func (t *atsTable) at(p int64) int64 {
 	return t.val[i] + (p-t.pkt[i])*(t.val[i+1]-t.val[i])/dp
 }
 
-func (t *atsTable) slope(i int) int64 { // 1パケットあたりの27MHz tick
+func (t *ATSTable) slope(i int) int64 { // 1パケットあたりの27MHz tick
 	if i < 0 {
 		i = 0
 	}
@@ -704,10 +717,10 @@ func Export(info *TSInfo, segs [][2]int64, outPath string, outPSize int, progres
 	}
 	defer src.Close()
 	var written int64
-	err = writeAtomic(outPath, func(dst io.Writer) error {
-		w := newPktWriter(info, dst, outPSize)
+	err = WriteAtomic(outPath, func(dst io.Writer) error {
+		w := NewPktWriter(info, dst, outPSize)
 		for _, s := range segs {
-			n, err := w.copySeg(src, s[0], s[1], func(done int64) {
+			n, err := w.CopySeg(src, s[0], s[1], func(done int64) {
 				if progress != nil {
 					progress(float64(written+done) / float64(totalBytes))
 				}
@@ -717,14 +730,14 @@ func Export(info *TSInfo, segs [][2]int64, outPath string, outPSize int, progres
 				return err
 			}
 		}
-		return w.flush()
+		return w.Flush()
 	})
 	return written, err
 }
 
-// writeAtomic は、outPath + ".part" に書いてから outPath に置き換える。失敗・中止のときは .part を消す。
+// WriteAtomic は、outPath + ".part" に書いてから outPath に置き換える。失敗・中止のときは .part を消す。
 // 仕様: docs/spec/cut-export.md
-func writeAtomic(outPath string, fn func(io.Writer) error) error {
+func WriteAtomic(outPath string, fn func(io.Writer) error) error {
 	tmp := outPath + ".part"
 	dst, err := os.Create(tmp)
 	if err != nil {
@@ -746,44 +759,44 @@ func writeAtomic(outPath string, fn func(io.Writer) error) error {
 	return nil
 }
 
-// pktWriter は、元のパケットを出力形式（188 / 192 バイト）に包み直して書く。
+// PktWriter は、元のパケットを出力形式（188 / 192 バイト）に包み直して書く。
 // 仕様: docs/spec/cut-export.md#出力形式
-type pktWriter struct {
+type PktWriter struct {
 	info  *TSInfo
 	dst   io.Writer
 	psize int
-	ats   *atsTable
+	ats   *ATSTable
 	base  int64 // 区間の先頭の ATS（192 バイトで書くとき）
 	buf   []byte
 }
 
-func newPktWriter(info *TSInfo, dst io.Writer, outPSize int) *pktWriter {
+func NewPktWriter(info *TSInfo, dst io.Writer, outPSize int) *PktWriter {
 	if outPSize == 0 {
 		outPSize = info.PSize
 	}
-	w := &pktWriter{info: info, dst: dst, psize: outPSize}
+	w := &PktWriter{info: info, dst: dst, psize: outPSize}
 	if outPSize == 192 && info.PSize == 188 {
-		w.ats = newATS(info)
+		w.ats = NewATS(info)
 	}
 	return w
 }
 
-// startSeg は、元のパケット番号 st から始まる区間を書き始める（192 バイトの ATS の起点を決める）。
-func (w *pktWriter) startSeg(st int64) {
+// StartSeg は、元のパケット番号 st から始まる区間を書き始める（192 バイトの ATS の起点を決める）。
+func (w *PktWriter) StartSeg(st int64) {
 	if w.ats != nil {
-		w.base = w.ats.at(st)
+		w.base = w.ats.At(st)
 	}
 }
 
 // put は、188 バイトの TS パケット p を書く。pkt は、到着時刻を決める元のパケット番号。raw は元の形式のままのパケット（あれば）。
-func (w *pktWriter) put(p []byte, pkt int64, raw []byte) {
+func (w *PktWriter) Put(p []byte, pkt int64, raw []byte) {
 	switch {
 	case w.psize == w.info.PSize && raw != nil:
 		w.buf = append(w.buf, raw...)
 	case w.psize == 188:
 		w.buf = append(w.buf, p[:188]...)
 	case w.ats != nil: // 188 → 192: TP_extra_header（30 ビットの ATS）を付ける
-		v := uint32((w.ats.at(pkt) - w.base) & 0x3FFFFFFF)
+		v := uint32((w.ats.At(pkt) - w.base) & 0x3FFFFFFF)
 		w.buf = append(w.buf, byte(v>>24), byte(v>>16), byte(v>>8), byte(v))
 		w.buf = append(w.buf, p[:188]...)
 	default: // 192 → 192 で、作ったパケット: 元の同じ位置の TP_extra_header を使う
@@ -792,14 +805,14 @@ func (w *pktWriter) put(p []byte, pkt int64, raw []byte) {
 	}
 }
 
-func (w *pktWriter) flushIfLarge() error {
+func (w *PktWriter) FlushIfLarge() error {
 	if len(w.buf) < 4<<20 {
 		return nil
 	}
-	return w.flush()
+	return w.Flush()
 }
 
-func (w *pktWriter) flush() error {
+func (w *PktWriter) Flush() error {
 	if len(w.buf) == 0 {
 		return nil
 	}
@@ -808,20 +821,20 @@ func (w *pktWriter) flush() error {
 	return err
 }
 
-// copySeg は、元のパケット [st, e) を無劣化で書く。done には、読んだバイト数を渡す。
-func (w *pktWriter) copySeg(src *os.File, st, e int64, done func(int64), cancel func() bool) (int64, error) {
+// CopySeg は、元のパケット [st, e) を無劣化で書く。done には、読んだバイト数を渡す。
+func (w *PktWriter) CopySeg(src *os.File, st, e int64, done func(int64), cancel func() bool) (int64, error) {
 	info := w.info
 	e = min(e, info.Total)
 	if e <= st {
 		return 0, nil
 	}
-	w.startSeg(st)
-	raws, err := psiPackets(info, src, st)
+	w.StartSeg(st)
+	raws, err := PSIPackets(info, src, st)
 	if err != nil {
 		return 0, err
 	}
 	for _, r := range raws {
-		w.put(r[info.Hdr:], st, r)
+		w.Put(r[info.Hdr:], st, r)
 	}
 	// 区間より前から始まっている PES（音声・字幕など）の残りのかけらは書き出さない。
 	// 各 PID は、区間に入って最初の payload_unit_start から書き出す。
@@ -856,10 +869,10 @@ func (w *pktWriter) copySeg(src *os.File, st, e int64, done func(int64), cancel 
 			for k := 0; k < np; k++ {
 				raw := buf[k*info.PSize : (k+1)*info.PSize]
 				if keep(raw[info.Hdr:]) {
-					w.put(raw[info.Hdr:], cur+int64(k), raw)
+					w.Put(raw[info.Hdr:], cur+int64(k), raw)
 				}
 			}
-			if err := w.flush(); err != nil {
+			if err := w.Flush(); err != nil {
 				return written, err
 			}
 			rn = np * info.PSize

@@ -1,10 +1,12 @@
-package core
+package project
 
 import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/yuki-untitled/kittoku/core"
+	"github.com/yuki-untitled/kittoku/core/smartcut"
 	"github.com/yuki-untitled/kittoku/i18n"
 	"io"
 	"os"
@@ -13,9 +15,6 @@ import (
 	"strconv"
 	"strings"
 )
-
-// Version は kittoku のバージョン。プロジェクトファイルに記録する。
-var Version = "0.1.0-dev"
 
 // ProjectFormat は、この kittoku が書き出し・読み込みできるプロジェクトファイルの形式の版。
 // スマートカット（フレーム単位の位置）を使うプロジェクトは 2、使わなければ 1 で保存する
@@ -106,14 +105,14 @@ func Fingerprint(path string) (int64, string, error) {
 }
 
 // NewFrameSegment は、スマートカットの区間（表示の順番のフレーム [s, e)）を作る。
-func NewFrameSegment(fr *Frames, s, e int) ProjectSegment {
-	seg := ProjectSegment{Start: FmtTime(fr.Time(s)), End: FmtTime(fr.Time(e)), StartFrame: &s, EndFrame: &e}
+func NewFrameSegment(fr *smartcut.Frames, s, e int) ProjectSegment {
+	seg := ProjectSegment{Start: core.FmtTime(fr.Time(s)), End: core.FmtTime(fr.Time(e)), StartFrame: &s, EndFrame: &e}
 	seg.StartPkt, seg.EndPkt = -1, -1
 	return seg
 }
 
 // FrameRanges は、スマートカットの区間を、フレームの番号の組に戻す。フレームの番号が無い・範囲外なら、時刻に最も近いフレームを使う。
-func (p *Project) FrameRanges(fr *Frames) [][2]int {
+func (p *Project) FrameRanges(fr *smartcut.Frames) [][2]int {
 	var out [][2]int
 	for _, s := range p.Segments {
 		var a, b int
@@ -135,8 +134,8 @@ func (p *Project) FrameRanges(fr *Frames) [][2]int {
 }
 
 // NewSegment は、境界 b[i]〜b[j] の区間を作る。
-func NewSegment(b []KF, i, j int) ProjectSegment {
-	return ProjectSegment{Start: FmtTime(b[i].T), End: FmtTime(b[j].T), StartPkt: b[i].Pkt, EndPkt: b[j].Pkt}
+func NewSegment(b []core.KF, i, j int) ProjectSegment {
+	return ProjectSegment{Start: core.FmtTime(b[i].T), End: core.FmtTime(b[j].T), StartPkt: b[i].Pkt, EndPkt: b[j].Pkt}
 }
 
 // SaveProject は p を projPath に書き出す。元ファイル srcPath の場所と照合情報は、ここで記録し直す。
@@ -155,7 +154,7 @@ func SaveProject(projPath, srcPath string, p *Project) error {
 	if err != nil {
 		return err
 	}
-	p.Format, p.App = 1, "kittoku "+Version
+	p.Format, p.App = 1, "kittoku "+core.Version
 	if p.Smart {
 		p.Format = 2
 	}
@@ -244,7 +243,7 @@ func (p *Project) SourceMatches(srcPath string) (bool, error) {
 // BoundaryRanges は、区間を境界 b の番号の組に戻す。パケット位置が境界と一致すればそれを使い、
 // 一致しなければ（元ファイルが違うときや、手で時刻を書き換えたとき）時刻に最も近い境界を使う。
 // 長さが 0 以下になった区間は捨てる。
-func (p *Project) BoundaryRanges(b []KF) [][2]int {
+func (p *Project) BoundaryRanges(b []core.KF) [][2]int {
 	var out [][2]int
 	for _, s := range p.Segments {
 		i := boundaryIndex(b, s.StartPkt, s.Start)
@@ -256,7 +255,7 @@ func (p *Project) BoundaryRanges(b []KF) [][2]int {
 	return out
 }
 
-func boundaryIndex(b []KF, pkt int64, t string) int {
+func boundaryIndex(b []core.KF, pkt int64, t string) int {
 	if len(b) == 0 {
 		return -1
 	}

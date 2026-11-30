@@ -89,7 +89,7 @@ Requires Go 1.24 or later. There are no external Go dependencies.
 
 ```sh
 # Windows version (can be cross-compiled from any OS)
-GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w" -o kittoku.exe ./cmd/kittoku
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w" -o kittoku.exe ./windows
 
 # Mac version (requires macOS and Xcode; creates mac/build/kittoku.app)
 mac/build.sh
@@ -122,10 +122,15 @@ kittoku-cli --help
 ## Layout
 | Path | Contents |
 |---|---|
-| `core/` | TS parsing, lossless cutting, smart cut, MP4 conversion and subtitles (shared across operating systems) |
+| `core/` | TS parsing and lossless cutting (shared across operating systems), plus the TS building blocks used by the packages below |
+| `core/captions/` | Japanese TV subtitle (ARIB STD-B24) decoding and layout, SRT |
+| `core/smartcut/` | Smart cut (frame-accurate cutting of MPEG-2) |
+| `core/convert/` | MP4 remux and conversion |
+| `core/project/` | Project files (.ktk) |
 | `internal/editor/` | Editing state (shared by the Windows and Mac versions) |
+| `internal/testts/`, `internal/sampletest/` | Synthesized test TS files and the harness for tests with real recordings |
 | `i18n/` | Japanese and English text (shared by the Windows and Mac versions) |
-| `cmd/kittoku/` | Windows GUI |
+| `windows/` | Windows GUI (Win32) |
 | `mac/` | Mac GUI (SwiftUI; `mac/bridge/` connects it to the Go core) |
 | `cmd/kittoku-cli/` | Command-line tool |
 | `assets/icon/` | App icon (drawn by `icon.swift`, converted for each OS by `tools/mkicons.sh`) |

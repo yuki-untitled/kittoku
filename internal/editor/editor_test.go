@@ -2,6 +2,8 @@ package editor
 
 import (
 	"errors"
+	"github.com/yuki-untitled/kittoku/core/captions"
+	"github.com/yuki-untitled/kittoku/core/smartcut"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -106,7 +108,7 @@ func TestSessionRemoveMode(t *testing.T) {
 func TestSessionSmartRoundTrip(t *testing.T) {
 	// 仕様: docs/spec/smart-cut.md#有効化と位置の指定
 	s := session(t)
-	fr, err := core.LoadFrames(s.Info)
+	fr, err := smartcut.LoadFrames(s.Info)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +158,7 @@ func TestPlanJobs(t *testing.T) {
 func TestSessionCaptions(t *testing.T) {
 	// 仕様: docs/spec/captions.md#受入基準（4・5）
 	s := session(t)
-	s.Captions = []core.Caption{{Start: 1.0, End: 2.4, Text: "ケンティー!?"}, {Start: 3.1, End: 4.0, Text: "いつでも\nベスト"}}
+	s.Captions = []captions.Caption{{Start: 1.0, End: 2.4, Text: "ケンティー!?"}, {Start: 3.1, End: 4.0, Text: "いつでも\nベスト"}}
 	if got := s.FilterCaptions("けんてぃー！？"); !slices.Equal(got, []int{0}) {
 		t.Errorf("検索 %v", got)
 	}
@@ -197,7 +199,7 @@ func TestCaptionPos(t *testing.T) {
 		{1.1, 1.3, 2}, // 開始以降の位置（1.5 秒）は表示が終わったあと → 最も近い位置
 		{2.5, 3.0, 4}, // 開始以降に位置が無い → 最も近い位置（端）
 	} {
-		if got := CaptionPos(core.Caption{Start: c.start, End: c.end}, len(ts), posT, func(x float64) int { return min(nearest(x), len(ts)-1) }); got != c.want {
+		if got := CaptionPos(captions.Caption{Start: c.start, End: c.end}, len(ts), posT, func(x float64) int { return min(nearest(x), len(ts)-1) }); got != c.want {
 			t.Errorf("%.1f〜%.1f 秒の字幕で位置 %d、期待 %d", c.start, c.end, got, c.want)
 		}
 	}

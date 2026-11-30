@@ -4,4 +4,4 @@ package core
 
 import "os/exec"
 
-func hideWindow(*exec.Cmd) {}
+func HideWindow(*exec.Cmd) {}

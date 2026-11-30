@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/yuki-untitled/kittoku/core/project"
+	"github.com/yuki-untitled/kittoku/core/smartcut"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -280,9 +282,9 @@ func TestProject(t *testing.T) {
 	b := info.Boundaries()
 	dir := t.TempDir()
 	proj := filepath.Join(dir, "p.ktk")
-	p := &core.Project{Mode: core.ModeRemove, Output: core.ProjectOutput{Format: "m2ts", Join: true},
-		Segments: []core.ProjectSegment{core.NewSegment(b, 3, 6), core.NewSegment(b, 10, 12)}}
-	if err := core.SaveProject(proj, src, p); err != nil {
+	p := &project.Project{Mode: project.ModeRemove, Output: project.ProjectOutput{Format: "m2ts", Join: true},
+		Segments: []project.ProjectSegment{project.NewSegment(b, 3, 6), project.NewSegment(b, 10, 12)}}
+	if err := project.SaveProject(proj, src, p); err != nil {
 		t.Fatal(err)
 	}
 	// GUI と同じ: 消す区間の補集合を、プロジェクトの形式（m2ts）で 1 ファイルに
@@ -325,7 +327,7 @@ func TestSmartCut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fr, err := core.LoadFrames(info)
+	fr, err := smartcut.LoadFrames(info)
 	if err != nil {
 		t.Fatal(err)
 	}

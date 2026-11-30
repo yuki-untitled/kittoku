@@ -1,4 +1,4 @@
-package core
+package smartcut
 
 // MPEG-2 映像の ES（エレメンタリストリーム）を扱う道具。スマートカットで、作り直した絵を元の流れにつなぐのに使う。
 // 仕様: docs/spec/smart-cut.md#書き出しの結果

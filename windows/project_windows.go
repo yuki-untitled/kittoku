@@ -5,11 +5,11 @@ package main
 // 仕様: docs/spec/gui.md#メニュー
 
 import (
+	"github.com/yuki-untitled/kittoku/core/project"
 	"path/filepath"
 	"strings"
 	"unsafe"
 
-	"github.com/yuki-untitled/kittoku/core"
 	"github.com/yuki-untitled/kittoku/i18n"
 )
 
@@ -149,21 +149,21 @@ func (a *App) saveProject(as bool) bool {
 	path := a.projPath
 	if as || path == "" {
 		src := a.info.Path
-		initial := filepath.Join(filepath.Dir(src), strings.TrimSuffix(filepath.Base(src), filepath.Ext(src))+core.ProjectExt)
+		initial := filepath.Join(filepath.Dir(src), strings.TrimSuffix(filepath.Base(src), filepath.Ext(src))+project.ProjectExt)
 		if a.projPath != "" {
 			initial = a.projPath
 		}
-		path = fileDialog(a.hwnd, true, i18n.T("dlg.save_project"), projFilter(), initial, strings.TrimPrefix(core.ProjectExt, "."))
+		path = fileDialog(a.hwnd, true, i18n.T("dlg.save_project"), projFilter(), initial, strings.TrimPrefix(project.ProjectExt, "."))
 		if path == "" {
 			return false
 		}
 	}
-	p := &core.Project{
-		Mode:   core.ModeKeep,
-		Output: core.ProjectOutput{Format: outFormats[a.outFormatIndex()].id, Join: sendMsg(a.btn[idRadioJoin], bmGetCheck, 0, 0) == 1},
+	p := &project.Project{
+		Mode:   project.ModeKeep,
+		Output: project.ProjectOutput{Format: outFormats[a.outFormatIndex()].id, Join: sendMsg(a.btn[idRadioJoin], bmGetCheck, 0, 0) == 1},
 	}
 	if a.removeMode {
-		p.Mode = core.ModeRemove
+		p.Mode = project.ModeRemove
 	}
 	if co := a.convertOptions(); outFormats[a.outFormatIndex()].id == "mp4" {
 		p.Output.Codec, p.Output.Quality, p.Output.HD720 = co.Codec, co.Quality, co.HD720
@@ -172,12 +172,12 @@ func (a *App) saveProject(as bool) bool {
 	p.Smart = a.smart && a.fr != nil
 	for _, s := range a.segs {
 		if p.Smart {
-			p.Segments = append(p.Segments, core.NewFrameSegment(a.fr, s[0], s[1]))
+			p.Segments = append(p.Segments, project.NewFrameSegment(a.fr, s[0], s[1]))
 		} else {
-			p.Segments = append(p.Segments, core.NewSegment(a.bounds, s[0], s[1]))
+			p.Segments = append(p.Segments, project.NewSegment(a.bounds, s[0], s[1]))
 		}
 	}
-	if err := core.SaveProject(path, a.info.Path, p); err != nil {
+	if err := project.SaveProject(path, a.info.Path, p); err != nil {
 		msgBox(a.hwnd, i18n.T("msg.save_failed", err), mbIconError)
 		return false
 	}
@@ -201,7 +201,7 @@ func (a *App) openProject(proj string) {
 	if a.busy {
 		return
 	}
-	p, err := core.LoadProject(proj)
+	p, err := project.LoadProject(proj)
 	if err != nil {
 		msgBox(a.hwnd, err.Error(), mbIconError)
 		return
@@ -225,7 +225,7 @@ func (a *App) openProject(proj string) {
 		return
 	}
 	a.openSource(src, func() {
-		a.removeMode = p.Mode == core.ModeRemove
+		a.removeMode = p.Mode == project.ModeRemove
 		if p.Smart && a.smartReason() == "" {
 			// フレーム単位の位置を戻すため、フレームの一覧を読んでからスマートカットをオンにする
 			a.withFrames(func() {
@@ -279,7 +279,7 @@ func (a *App) openAny(path string) {
 	if a.busy || !a.confirmDiscard() {
 		return
 	}
-	if strings.EqualFold(filepath.Ext(path), core.ProjectExt) {
+	if strings.EqualFold(filepath.Ext(path), project.ProjectExt) {
 		a.openProject(path)
 		return
 	}

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Windows用のリソース（マニフェストとアプリアイコン）を COFF .syso として生成する。go build が自動で exe に埋め込む。
-使い方: cd cmd/kittoku && python3 ../../tools/mksyso.py
+使い方: cd windows && python3 ../tools/mksyso.py
 アイコンは assets/icon/kittoku.ico（tools/mkicons.sh で作る）。アイコンのリソース番号は 1（LoadIcon で使う）。
 仕様: docs/spec/release.md#アプリアイコン"""
 import os, struct, sys

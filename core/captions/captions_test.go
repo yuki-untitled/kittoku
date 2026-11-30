@@ -1,7 +1,9 @@
-package core
+package captions
 
 import (
 	"bytes"
+	"github.com/yuki-untitled/kittoku/core"
+	"github.com/yuki-untitled/kittoku/internal/testts"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -83,7 +85,7 @@ func TestCaptionEnds(t *testing.T) {
 func TestClipCaptions(t *testing.T) {
 	// 受入基準 6 の土台: 区間に合わせてずらし、区間の外は除き、境をまたぐものは中だけにする
 	cs := []Caption{{Start: 5, End: 8, Text: "a"}, {Start: 630, End: 633, Text: "b"}, {Start: 1198, End: 1203, Text: "c"}, {Start: 1500, End: 1502, Text: "d"}}
-	got := ClipCaptions(cs, []TimeRange{{600, 1200}, {1400, 1600}})
+	got := ClipCaptions(cs, []core.TimeRange{{Start: 600, End: 1200}, {Start: 1400, End: 1600}})
 	want := []Caption{{Start: 30, End: 33, Text: "b"}, {Start: 598, End: 600, Text: "c"}, {Start: 700, End: 702, Text: "d"}}
 	if len(got) != len(want) {
 		t.Fatalf("%+v", got)
@@ -125,7 +127,7 @@ func TestWriteSRT(t *testing.T) {
 
 func TestReadCaptionsNone(t *testing.T) {
 	// 受入基準 7: 字幕の無い録画では、エラーにならず空
-	info, _ := Scan(smartFixture(t), nil, nil)
+	info, _ := core.Scan(testts.SmartFixture(t), nil, nil)
 	cs, err := ReadCaptions(info, nil)
 	if err != nil || len(cs) != 0 {
 		t.Errorf("字幕 %d 個、エラー %v", len(cs), err)

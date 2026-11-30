@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 )
 
 // FindFFmpeg は ffmpeg を、アプリに同梱されたもの → PATH → OS ごとの一般的なインストール先の順に探す。
@@ -54,4 +55,13 @@ func FindFFmpeg() string {
 func isFile(p string) bool {
 	st, err := os.Stat(p)
 	return err == nil && !st.IsDir()
+}
+
+// LastLine は、ffmpeg の標準エラーの最後の行（失敗の理由が書かれていることが多い）。
+func LastLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.LastIndexByte(s, '\n'); i >= 0 {
+		return s[i+1:]
+	}
+	return s
 }

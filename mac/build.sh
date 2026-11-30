@@ -1,7 +1,7 @@
 #!/bin/bash
 # Mac 版をビルドする: Go の core を c-archive（ユニバーサル）にし、Swift の画面とつないで kittoku.app を作る。
 # 使い方: mac/build.sh [debug|release]   出力: mac/build/kittoku.app
-# 環境変数: KITTOKU_VERSION（入れるバージョン。無ければ core/project.go のもの）、
+# 環境変数: KITTOKU_VERSION（入れるバージョン。無ければ core/core.go のもの）、
 #           KITTOKU_FFMPEG（同梱する ffmpeg。配布用のパッケージでは必ず指定する。tools/package.sh が使う）
 # 仕様: docs/spec/release.md#mac-版
 set -euo pipefail
@@ -10,7 +10,7 @@ conf="${1:-release}"
 out=build
 mkdir -p "$out"
 export MACOSX_DEPLOYMENT_TARGET=14.0
-ver="${KITTOKU_VERSION:-$(sed -n 's/^var Version = "\(.*\)"/\1/p' ../core/project.go)}"
+ver="${KITTOKU_VERSION:-$(sed -n 's/^var Version = "\(.*\)"/\1/p' ../core/core.go)}"
 
 # Go の core（両方の CPU 向けに作ってから 1 つにまとめる）
 for arch in arm64 amd64; do

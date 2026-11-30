@@ -1,4 +1,4 @@
-package core
+package captions
 
 // 字幕（ARIB 字幕）の読み取り。録画から番組の字幕（第 1 言語）を探し、本文と表示の時刻を取り出す。
 // 仕様: docs/spec/captions.md#読み取る字幕
@@ -6,6 +6,7 @@ package core
 import (
 	"bufio"
 	"fmt"
+	"github.com/yuki-untitled/kittoku/core"
 	"io"
 	"os"
 	"sort"
@@ -29,17 +30,17 @@ const (
 )
 
 // captionPID は、PMT から番組の字幕の PID を探す（無ければ -1）。
-func captionPID(info *TSInfo, f *os.File) int {
+func captionPID(info *core.TSInfo, f *os.File) int {
 	f.Seek(info.Origin, io.SeekStart)
 	buf := make([]byte, info.PSize*20000)
 	n, _ := io.ReadFull(f, buf)
-	asm := &section{}
+	asm := &core.Section{}
 	for i := 0; i+info.PSize <= n; i += info.PSize {
 		o := i + info.Hdr
-		if buf[o] != syncByte || int(buf[o+1]&0x1F)<<8|int(buf[o+2]) != info.PMTPID {
+		if buf[o] != core.SyncByte || int(buf[o+1]&0x1F)<<8|int(buf[o+2]) != info.PMTPID {
 			continue
 		}
-		if sec := asm.feed(buf[o+1]&0x40 != 0, payloadOf(buf, o)); sec != nil {
+		if sec := asm.Feed(buf[o+1]&0x40 != 0, core.PayloadOf(buf, o)); sec != nil {
 			return captionPIDInPMT(sec)
 		}
 	}
@@ -74,7 +75,7 @@ func captionPIDInPMT(sec []byte) int {
 
 // ReadCaptions は、録画の番組の字幕を時刻順に返す。字幕が無ければ nil。
 // 仕様: docs/spec/captions.md#読み取る字幕
-func ReadCaptions(info *TSInfo, cancel func() bool) ([]Caption, error) {
+func ReadCaptions(info *core.TSInfo, cancel func() bool) ([]Caption, error) {
 	f, err := os.Open(info.Path)
 	if err != nil {
 		return nil, err
@@ -94,7 +95,7 @@ func ReadCaptions(info *TSInfo, cancel func() bool) ([]Caption, error) {
 		if len(pes) == 0 {
 			return
 		}
-		if pts, ok, data := parsePES(pes); ok && len(pes) > 3 && pes[3] == 0xBD {
+		if pts, ok, data := core.ParsePES(pes); ok && len(pes) > 3 && pes[3] == 0xBD {
 			t := float64(wrapDiff(pts, info.FirstPTS)) / 90000
 			for _, ev := range dec.decodePES(data) {
 				b.add(t, ev)
@@ -107,13 +108,13 @@ func ReadCaptions(info *TSInfo, cancel func() bool) ([]Caption, error) {
 			break
 		}
 		if n%200000 == 0 && cancel != nil && cancel() {
-			return nil, ErrCancel
+			return nil, core.ErrCancel
 		}
 		o := info.Hdr
-		if pkt[o] != syncByte || int(pkt[o+1]&0x1F)<<8|int(pkt[o+2]) != pid {
+		if pkt[o] != core.SyncByte || int(pkt[o+1]&0x1F)<<8|int(pkt[o+2]) != pid {
 			continue
 		}
-		pl := payloadOf(pkt, o)
+		pl := core.PayloadOf(pkt, o)
 		if pkt[o+1]&0x40 != 0 {
 			flush()
 			pes = append(pes[:0:0], pl...)
@@ -224,7 +225,7 @@ func srtTime(t float64) string {
 // ClipCaptions は、字幕を時刻の区間 rs に合わせて切り出し、区間をつなげた時刻に直す。
 // 区間の外の字幕は除き、境をまたぐ字幕は区間の中の部分だけにする。
 // 仕様: docs/spec/captions.md#mp4-に字幕を残す
-func ClipCaptions(cs []Caption, rs []TimeRange) []Caption {
+func ClipCaptions(cs []Caption, rs []core.TimeRange) []Caption {
 	var out []Caption
 	base := 0.0
 	for _, r := range rs {

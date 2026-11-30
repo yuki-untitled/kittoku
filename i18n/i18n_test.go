@@ -58,7 +58,7 @@ func TestKeysUsed(t *testing.T) {
 	}
 	key := regexp.MustCompile(`"((?:` + strings.Join(alt, "|") + `)(?:\.[a-z0-9_]+)+)"`)
 	files, _ := filepath.Glob("../core/*.go")
-	for _, g := range []string{"../cmd/*/*.go", "../internal/*/*.go", "../mac/bridge/*.go", "../mac/Sources/Kittoku/*.swift"} {
+	for _, g := range []string{"../core/*/*.go", "../cmd/*/*.go", "../windows/*.go", "../internal/*/*.go", "../mac/bridge/*.go", "../mac/Sources/Kittoku/*.swift"} {
 		more, _ := filepath.Glob(g)
 		files = append(files, more...)
 	}

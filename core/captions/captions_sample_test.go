@@ -1,6 +1,7 @@
-package core
+package captions
 
 import (
+	"github.com/yuki-untitled/kittoku/core"
 	"math"
 	"strings"
 	"testing"
@@ -13,7 +14,7 @@ import (
 func TestReadCaptions_Samples(t *testing.T) {
 	ss := sampletest.Filter(t, sampletest.List(t), "字幕の例あり", func(s sampletest.Sample) bool { return len(s.Desc.Captions) > 0 })
 	for _, s := range ss {
-		info, err := Scan(s.Path, nil, nil)
+		info, err := core.Scan(s.Path, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

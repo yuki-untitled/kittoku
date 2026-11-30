@@ -1,10 +1,11 @@
-package core
+package smartcut
 
 // 映像の絵（フレーム）ごとの一覧。スマートカットで、キーフレーム以外の位置を扱うために使う。
 // 仕様: docs/spec/smart-cut.md#書き出しの結果
 
 import (
 	"errors"
+	"github.com/yuki-untitled/kittoku/core"
 	"io"
 	"os"
 	"sort"
@@ -21,8 +22,8 @@ type Picture struct {
 
 // Pictures は、映像の PES をすべて読み、符号化の順番で返す。
 // 1 つの PES に絵が 1 枚ずつ入っていて、どれにも PTS がある映像（地デジの MPEG-2 など）を前提にする。
-func Pictures(info *TSInfo) ([]Picture, error) {
-	if info.VideoType != vtMPEG2 {
+func Pictures(info *core.TSInfo) ([]Picture, error) {
+	if info.VideoType != core.VTMPEG2 {
 		return nil, errors.New("pictures: MPEG-2 only")
 	}
 	f, err := os.Open(info.Path)
@@ -71,7 +72,7 @@ func Pictures(info *TSInfo) ([]Picture, error) {
 		}
 		curPkt = -1
 	}
-	buf := make([]byte, chunkPackets*psize)
+	buf := make([]byte, core.ChunkPackets*psize)
 	f.Seek(info.Origin, io.SeekStart)
 	var done int64
 	for done < info.Total {
@@ -82,15 +83,15 @@ func Pictures(info *TSInfo) ([]Picture, error) {
 		}
 		for i := 0; i < cnt; i++ {
 			o := i*psize + hdr
-			if buf[o] != syncByte || int(buf[o+1]&0x1F)<<8|int(buf[o+2]) != info.VideoPID {
+			if buf[o] != core.SyncByte || int(buf[o+1]&0x1F)<<8|int(buf[o+2]) != info.VideoPID {
 				continue
 			}
-			pl := payloadOf(buf, o)
+			pl := core.PayloadOf(buf, o)
 			if buf[o+1]&0x40 != 0 {
 				finalize()
 				curPkt = done + int64(i)
 				cur = append(cur[:0], pl...)
-			} else if curPkt >= 0 && len(cur) < pesScanLimit {
+			} else if curPkt >= 0 && len(cur) < core.PESScanLimit {
 				cur = append(cur, pl...)
 			}
 		}
@@ -138,7 +139,7 @@ func findPictureHeader(es []byte) []byte {
 }
 
 // readES は、パケット [from, to) の映像の ES を、PES ヘッダを除いてつなげて返す。
-func readES(info *TSInfo, from, to int64) ([]byte, error) {
+func readES(info *core.TSInfo, from, to int64) ([]byte, error) {
 	f, err := os.Open(info.Path)
 	if err != nil {
 		return nil, err
@@ -151,10 +152,10 @@ func readES(info *TSInfo, from, to int64) ([]byte, error) {
 	}
 	var es []byte
 	for o := info.Hdr; o+188 <= n; o += info.PSize {
-		if raw[o] != syncByte || int(raw[o+1]&0x1F)<<8|int(raw[o+2]) != info.VideoPID {
+		if raw[o] != core.SyncByte || int(raw[o+1]&0x1F)<<8|int(raw[o+2]) != info.VideoPID {
 			continue
 		}
-		pl := payloadOf(raw, o)
+		pl := core.PayloadOf(raw, o)
 		if raw[o+1]&0x40 != 0 && len(pl) >= 9 {
 			pl = pl[9+int(pl[8]):]
 		}

@@ -22,8 +22,10 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: ffmpeg（テスト用 TS の合成に使う）
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: ffmpeg（テスト用 TS の合成と、スマートカット・変換のテストに使う。配るものと同じ版。tools/ffmpeg.json）
+        run: |
+          tools/fetch-ffmpeg.sh linux-amd64 "$RUNNER_TEMP/ffmpeg"
+          echo "$RUNNER_TEMP/ffmpeg" >> "$GITHUB_PATH"
       - name: gofmt
         run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
       - name: go vet
@@ -48,7 +50,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: build
-        run: GOOS=windows GOARCH=${{ matrix.arch }} go build -trimpath -ldflags "-H windowsgui -s -w" -o dist/kittoku.exe ./cmd/kittoku
+        run: GOOS=windows GOARCH=${{ matrix.arch }} go build -trimpath -ldflags "-H windowsgui -s -w" -o dist/kittoku.exe ./windows
       - uses: actions/upload-artifact@v4
         with:
           name: kittoku-windows-${{ matrix.arch }}

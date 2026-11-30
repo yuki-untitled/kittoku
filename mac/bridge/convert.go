@@ -5,6 +5,7 @@ package main
 
 import (
 	"errors"
+	"github.com/yuki-untitled/kittoku/core/convert"
 	"path/filepath"
 	"time"
 
@@ -25,7 +26,7 @@ func (b *bridge) formatCheck(r request) any {
 		return map[string]any{"reason": i18n.T("err.no_ffmpeg_convert"), "switchTo": "same"}
 	}
 	if r.Format == "mp4-remux" && b.s != nil {
-		if err := core.CanRemux(b.s.Info); err != nil {
+		if err := convert.CanRemux(b.s.Info); err != nil {
 			return map[string]any{"reason": err.Error(), "switchTo": "mp4"}
 		}
 		if b.s.Smart && b.s.Frames != nil {
@@ -36,8 +37,8 @@ func (b *bridge) formatCheck(r request) any {
 }
 
 // convertOptions は、要求の MP4 の設定。
-func (b *bridge) convertOptions(r request) core.ConvertOptions {
-	return core.ConvertOptions{FFmpeg: b.ffmpeg, Remux: r.Format == "mp4-remux", Codec: r.Codec, Quality: r.Quality, HD720: r.HD720}
+func (b *bridge) convertOptions(r request) convert.ConvertOptions {
+	return convert.ConvertOptions{FFmpeg: b.ffmpeg, Remux: r.Format == "mp4-remux", Codec: r.Codec, Quality: r.Quality, HD720: r.HD720}
 }
 
 type convJob struct {
@@ -82,10 +83,10 @@ func (b *bridge) startEstimate(r request) (any, error) {
 	j.status = i18n.T("convert.estimating")
 	info, opt := b.s.Info, b.convertOptions(r)
 	go func() {
-		si, err := core.ProbeSource(ctx, opt.FFmpeg, info.Path)
-		var est *core.ConvertEstimate
+		si, err := convert.ProbeSource(ctx, opt.FFmpeg, info.Path)
+		var est *convert.ConvertEstimate
 		if err == nil {
-			est, err = core.EstimateConvert(ctx, info, all, opt)
+			est, err = convert.EstimateConvert(ctx, info, all, opt)
 		}
 		b.update(func() {
 			j.done, j.err = true, err
@@ -123,8 +124,8 @@ func (b *bridge) startConvert(r request) (any, error) {
 		for n, jb := range jobs {
 			name := filepath.Base(jb.out)
 			b.update(func() { j.status = i18n.T("status.exporting", n+1, len(jobs), name) })
-			var res core.ConvertResult
-			res, err = core.Convert(ctx, info, jb.ranges, jb.out, opt, func(p float64) {
+			var res convert.ConvertResult
+			res, err = convert.Convert(ctx, info, jb.ranges, jb.out, opt, func(p float64) {
 				total := (float64(n) + p) / float64(len(jobs))
 				st := i18n.T("status.exporting", n+1, len(jobs), name)
 				if total > 0.02 {

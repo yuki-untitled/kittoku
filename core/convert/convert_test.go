@@ -1,8 +1,10 @@
-package core
+package convert
 
 import (
 	"context"
 	"errors"
+	"github.com/yuki-untitled/kittoku/core"
+	"github.com/yuki-untitled/kittoku/internal/testts"
 	"math"
 	"os"
 	"os/exec"
@@ -70,11 +72,11 @@ func probeDuration(t *testing.T, path string) float64 {
 
 func TestConvert_TranscodeH264(t *testing.T) {
 	// 受入基準 6・7: 16:9・プログレッシブ（59.94fps）。MP2 の音声は AAC に
-	path := smartFixture(t)
-	info, _ := Scan(path, nil, nil)
+	path := testts.SmartFixture(t)
+	info, _ := core.Scan(path, nil, nil)
 	out := filepath.Join(t.TempDir(), "out.mp4")
 	var last float64
-	_, err := Convert(context.Background(), info, []TimeRange{{1, 4}}, out, ConvertOptions{FFmpeg: "ffmpeg"}, func(p float64) { last = p })
+	_, err := Convert(context.Background(), info, []core.TimeRange{{Start: 1, End: 4}}, out, ConvertOptions{FFmpeg: "ffmpeg"}, func(p float64) { last = p })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,10 +100,10 @@ func TestConvert_TranscodeH264(t *testing.T) {
 
 func TestConvert_TwoAudioAndJoin(t *testing.T) {
 	// 受入基準 4: 音声が 2 本あれば、出力にも 2 本。区間をつなげる
-	fx := fixtures(t)
-	info, _ := Scan(fx.mpeg2, nil, nil)
+	fx := testts.Fixtures(t)
+	info, _ := core.Scan(fx.MPEG2, nil, nil)
 	out := filepath.Join(t.TempDir(), "out.mp4")
-	if _, err := Convert(context.Background(), info, []TimeRange{{0.5, 1.5}, {3, 4.5}}, out, ConvertOptions{FFmpeg: "ffmpeg", Codec: "hevc", Quality: "small"}, nil); err != nil {
+	if _, err := Convert(context.Background(), info, []core.TimeRange{{Start: 0.5, End: 1.5}, {Start: 3, End: 4.5}}, out, ConvertOptions{FFmpeg: "ffmpeg", Codec: "hevc", Quality: "small"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if a := probeStreams(t, out, "a"); len(a) != 2 {
@@ -117,9 +119,9 @@ func TestConvert_TwoAudioAndJoin(t *testing.T) {
 
 func TestConvert_RemuxMPEG2Refused(t *testing.T) {
 	// 受入基準 2: MPEG-2 は入れ替えできない
-	path := smartFixture(t)
-	info, _ := Scan(path, nil, nil)
-	_, err := Convert(context.Background(), info, []TimeRange{{1, 2}}, filepath.Join(t.TempDir(), "x.mp4"), ConvertOptions{FFmpeg: "ffmpeg", Remux: true}, nil)
+	path := testts.SmartFixture(t)
+	info, _ := core.Scan(path, nil, nil)
+	_, err := Convert(context.Background(), info, []core.TimeRange{{Start: 1, End: 2}}, filepath.Join(t.TempDir(), "x.mp4"), ConvertOptions{FFmpeg: "ffmpeg", Remux: true}, nil)
 	var ie *i18n.Error
 	if !errors.As(err, &ie) || ie.Key != "err.remux_codec" {
 		t.Errorf("エラー %v", err)
@@ -128,17 +130,17 @@ func TestConvert_RemuxMPEG2Refused(t *testing.T) {
 
 func TestConvert_RemuxH264Lossless(t *testing.T) {
 	// 受入基準 1: 入れ替えた映像は、同じ区間を TS で書き出したものと、フレームの数も中身も同じ
-	fx := fixtures(t)
-	info, _ := Scan(fx.h264M2TS, nil, nil)
+	fx := testts.Fixtures(t)
+	info, _ := core.Scan(fx.H264M2TS, nil, nil)
 	dir := t.TempDir()
 	out := filepath.Join(dir, "out.mp4")
-	r := TimeRange{1.2, 4.1}
-	if _, err := Convert(context.Background(), info, []TimeRange{r}, out, ConvertOptions{FFmpeg: "ffmpeg", Remux: true}, nil); err != nil {
+	r := core.TimeRange{Start: 1.2, End: 4.1}
+	if _, err := Convert(context.Background(), info, []core.TimeRange{r}, out, ConvertOptions{FFmpeg: "ffmpeg", Remux: true}, nil); err != nil {
 		t.Fatal(err)
 	}
 	ts := filepath.Join(dir, "ref.ts")
-	s, e := SnapRange(info, r.Start, r.End)
-	Export(info, [][2]int64{{s, e}}, ts, 0, nil, nil)
+	s, e := core.SnapRange(info, r.Start, r.End)
+	core.Export(info, [][2]int64{{s, e}}, ts, 0, nil, nil)
 	md5 := func(p string) string {
 		o, err := exec.Command("ffmpeg", "-v", "error", "-i", p, "-map", "0:v", "-f", "framemd5", "-").Output()
 		if err != nil {
@@ -163,18 +165,18 @@ func TestConvert_RemuxH264Lossless(t *testing.T) {
 
 func TestConvert_Cancel(t *testing.T) {
 	// 受入基準 19: 中止すると、出力も途中のファイルも残らない
-	path := smartFixture(t)
-	info, _ := Scan(path, nil, nil)
+	path := testts.SmartFixture(t)
+	info, _ := core.Scan(path, nil, nil)
 	dir := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
 	started := false
-	_, err := Convert(ctx, info, []TimeRange{{0, 7}}, filepath.Join(dir, "out.mp4"), ConvertOptions{FFmpeg: "ffmpeg", Codec: "av1", Quality: "high"}, func(p float64) {
+	_, err := Convert(ctx, info, []core.TimeRange{{Start: 0, End: 7}}, filepath.Join(dir, "out.mp4"), ConvertOptions{FFmpeg: "ffmpeg", Codec: "av1", Quality: "high"}, func(p float64) {
 		if p > 0 && !started {
 			started = true
 			cancel()
 		}
 	})
-	if !errors.Is(err, ErrCancel) {
+	if !errors.Is(err, core.ErrCancel) {
 		t.Errorf("エラー %v、期待 ErrCancel", err)
 	}
 	if m, _ := filepath.Glob(filepath.Join(dir, "*")); len(m) != 0 {
@@ -183,14 +185,14 @@ func TestConvert_Cancel(t *testing.T) {
 }
 
 func TestConvert_Estimate(t *testing.T) {
-	path := smartFixture(t)
-	info, _ := Scan(path, nil, nil)
-	est, err := EstimateConvert(context.Background(), info, []TimeRange{{0, 7}}, ConvertOptions{FFmpeg: "ffmpeg"})
+	path := testts.SmartFixture(t)
+	info, _ := core.Scan(path, nil, nil)
+	est, err := EstimateConvert(context.Background(), info, []core.TimeRange{{Start: 0, End: 7}}, ConvertOptions{FFmpeg: "ffmpeg"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	out := filepath.Join(t.TempDir(), "out.mp4")
-	if _, err := Convert(context.Background(), info, []TimeRange{{0, 7}}, out, ConvertOptions{FFmpeg: "ffmpeg"}, nil); err != nil {
+	if _, err := Convert(context.Background(), info, []core.TimeRange{{Start: 0, End: 7}}, out, ConvertOptions{FFmpeg: "ffmpeg"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	fi, _ := os.Stat(out)

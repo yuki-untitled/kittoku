@@ -1,10 +1,12 @@
-package core
+package smartcut
 
 import (
 	"bufio"
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/yuki-untitled/kittoku/core"
+	"github.com/yuki-untitled/kittoku/internal/testts"
 	"io"
 	"math"
 	"math/rand"
@@ -14,8 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/yuki-untitled/kittoku/internal/sampletest"
 )
 
 // スマートカットの試作（地デジ MPEG-2）を、実際の録画で確かめる。サンプルか ffmpeg が無ければ skip。
@@ -23,28 +23,15 @@ import (
 // 仕様: docs/spec/smart-cut.md#受入基準
 // 仕様: docs/spec/sample-tests.md
 
-func mpeg2Samples(t *testing.T) []sampletest.Sample {
-	t.Helper()
-	if testing.Short() {
-		t.Skip("時間がかかるため -short では skip")
-	}
-	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		t.Skip("ffmpeg が無いため skip")
-	}
-	return sampletest.Filter(t, sampletest.List(t), "地デジ MPEG-2", func(s sampletest.Sample) bool {
-		return s.Codec() == "MPEG-2"
-	})
-}
-
 type smartSrc struct {
-	info *TSInfo
+	info *core.TSInfo
 	pics []Picture
 	disp []Picture
 }
 
 func loadSmartSrc(t *testing.T, path string) *smartSrc {
 	t.Helper()
-	info, err := Scan(path, nil, nil)
+	info, err := core.Scan(path, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +62,7 @@ func smartRanges(n int, seed int64) [][2]int {
 }
 
 func TestSmartCut_Samples(t *testing.T) {
-	for _, s := range mpeg2Samples(t) {
+	for _, s := range testts.MPEG2Samples(t) {
 		t.Run(s.Name, func(t *testing.T) {
 			src := loadSmartSrc(t, s.Path)
 			for _, r := range smartRanges(len(src.disp), int64(len(src.disp))) {
@@ -145,7 +132,7 @@ func checkSmartOutput(t *testing.T, src *smartSrc, out string, start, end int, r
 
 func TestSmartCut_KeyframeBothEnds(t *testing.T) {
 	// 受入基準 7: 両端がキーフレームなら、無劣化カットと 1 バイトも違わない
-	s := mpeg2Samples(t)[0]
+	s := testts.MPEG2Samples(t)[0]
 	src := loadSmartSrc(t, s.Path)
 	var is []int
 	for d, p := range src.disp {
@@ -163,7 +150,7 @@ func TestSmartCut_KeyframeBothEnds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Export(src.info, [][2]int64{{src.disp[start].Pkt, src.disp[end].Pkt}}, plain, 0, nil, nil); err != nil {
+	if _, err := core.Export(src.info, [][2]int64{{src.disp[start].Pkt, src.disp[end].Pkt}}, plain, 0, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	a, _ := os.ReadFile(smart)
@@ -192,18 +179,18 @@ func ffprobeFields(t *testing.T, path, stream, fields string) map[string]string 
 // esDiffCount は、出力の絵のうち、元の同じ PTS の絵と ES が違うものの数。
 func esDiffCount(t *testing.T, src *smartSrc, out string) int {
 	t.Helper()
-	oi, err := Scan(out, nil, nil)
+	oi, err := core.Scan(out, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ops, _ := Pictures(oi)
 	byPTS := map[int64]int{}
 	for i, p := range src.pics {
-		byPTS[p.PTS%pts33] = i
+		byPTS[p.PTS%core.PTS33] = i
 	}
 	n := 0
 	for i, p := range ops {
-		k, ok := byPTS[p.PTS%pts33]
+		k, ok := byPTS[p.PTS%core.PTS33]
 		if !ok {
 			n++
 			continue
@@ -232,7 +219,7 @@ func (s *smartSrc) pkt(ci int) int64 {
 // 両方を ffmpeg で輝度だけの生データにデコードし、1 枚ずつ比べる。
 func psnrFrames(t *testing.T, src *smartSrc, out string, start, end int) []float64 {
 	t.Helper()
-	sel := fmt.Sprintf("select='between(pts\\,%d\\,%d)',", src.disp[start].PTS%pts33, src.disp[end-1].PTS%pts33)
+	sel := fmt.Sprintf("select='between(pts\\,%d\\,%d)',", src.disp[start].PTS%core.PTS33, src.disp[end-1].PTS%core.PTS33)
 	open := func(args ...string) (*bufio.Reader, func()) {
 		cmd := exec.Command("ffmpeg", args...)
 		r, _ := cmd.StdoutPipe()
@@ -291,7 +278,7 @@ func (s *smartSrc) seq() (*m2vSeq, error) {
 // vbvOf は、出力の映像について、DTS までに届かない絵の数と、デコーダのバッファの最大量・上限（バイト）を返す。
 func vbvOf(t *testing.T, path string) (late int, maxOcc int, limit int) {
 	t.Helper()
-	info, err := Scan(path, nil, nil)
+	info, err := core.Scan(path, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +289,7 @@ func vbvOf(t *testing.T, path string) (late int, maxOcc int, limit int) {
 		t.Fatal(err)
 	}
 	limit = seq.VBVBufferBits / 8
-	ats := newATS(info)
+	ats := core.NewATS(info)
 	f, _ := os.Open(path)
 	defer f.Close()
 	type arr struct {
@@ -322,10 +309,10 @@ func vbvOf(t *testing.T, path string) (late int, maxOcc int, limit int) {
 		for k+1 < len(ps) && idx >= ps[k+1].Pkt {
 			k++
 		}
-		n := len(payloadOf(p, 0))
-		arrivals = append(arrivals, arr{ats.at(idx), n, k})
+		n := len(core.PayloadOf(p, 0))
+		arrivals = append(arrivals, arr{ats.At(idx), n, k})
 		sizes[k] += n
-		lastArr[k] = ats.at(idx)
+		lastArr[k] = ats.At(idx)
 		return nil
 	})
 	for i := range ps {

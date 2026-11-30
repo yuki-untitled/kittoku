@@ -8,6 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/yuki-untitled/kittoku/core/captions"
+	"github.com/yuki-untitled/kittoku/core/convert"
+	"github.com/yuki-untitled/kittoku/core/project"
+	"github.com/yuki-untitled/kittoku/core/smartcut"
 	"io"
 	"os"
 	"path/filepath"
@@ -299,8 +303,8 @@ func outFormat(name string) (int, error) {
 func parseRange(s string) ([2]float64, error) {
 	a, b, ok := strings.Cut(s, "-")
 	if ok {
-		t0, e0 := core.ParseTime(a)
-		t1, e1 := core.ParseTime(b)
+		t0, e0 := project.ParseTime(a)
+		t1, e1 := project.ParseTime(b)
 		if e0 == nil && e1 == nil && t1 > t0 {
 			return [2]float64{t0, t1}, nil
 		}
@@ -331,14 +335,14 @@ func (c *cli) cut() error {
 		times = append(times, t)
 	}
 
-	var proj *core.Project
+	var proj *project.Project
 	var src string
 	if o.project != "" {
 		if len(o.files) > 1 {
 			return usage("cli.err.too_many_files", strings.Join(o.files, " "))
 		}
 		var err error
-		if proj, err = core.LoadProject(o.project); err != nil {
+		if proj, err = project.LoadProject(o.project); err != nil {
 			return err
 		}
 		if len(o.files) == 1 {
@@ -387,7 +391,7 @@ func (c *cli) cut() error {
 	case proj != nil:
 		// GUI と同じ区間（キーフレーム境界）をそのまま使う。仕様: docs/spec/project-file.md#受入基準
 		idx := proj.BoundaryRanges(b)
-		if proj.Mode == core.ModeRemove {
+		if proj.Mode == project.ModeRemove {
 			idx = core.Complement(idx, 0, len(b)-1)
 		}
 		for _, r := range idx {
@@ -461,7 +465,7 @@ func (c *cli) captions() error {
 	if err != nil {
 		return err
 	}
-	cs, err := core.ReadCaptions(info, c.canceled)
+	cs, err := captions.ReadCaptions(info, c.canceled)
 	if err != nil {
 		return err
 	}
@@ -470,13 +474,13 @@ func (c *cli) captions() error {
 		return nil
 	}
 	if c.o.output == "" {
-		return core.WriteSRT(c.stdout, cs)
+		return captions.WriteSRT(c.stdout, cs)
 	}
 	f, err := os.Create(c.o.output)
 	if err != nil {
 		return err
 	}
-	if err := core.WriteSRT(f, cs); err != nil {
+	if err := captions.WriteSRT(f, cs); err != nil {
 		f.Close()
 		os.Remove(c.o.output)
 		return err
@@ -530,12 +534,12 @@ func (c *cli) report(results []cutResult) error {
 // smartCut は、フレーム単位で切る（端だけ作り直す）。時刻は最も近いフレームに合わせる。
 // 仕様: docs/spec/cli.md#cut-の指定
 // 仕様: docs/spec/smart-cut.md
-func (c *cli) smartCut(info *core.TSInfo, src string, proj *core.Project, times [][2]float64, psize int, join bool) error {
+func (c *cli) smartCut(info *core.TSInfo, src string, proj *project.Project, times [][2]float64, psize int, join bool) error {
 	ff := core.FindFFmpeg()
 	if ff == "" {
 		return i18n.Err("err.no_ffmpeg_smart")
 	}
-	fr, err := core.LoadFrames(info)
+	fr, err := smartcut.LoadFrames(info)
 	if err != nil {
 		return err
 	}
@@ -552,7 +556,7 @@ func (c *cli) smartCut(info *core.TSInfo, src string, proj *core.Project, times 
 	switch {
 	case proj != nil && proj.Smart:
 		segs = proj.FrameRanges(fr)
-		if proj.Mode == core.ModeRemove {
+		if proj.Mode == project.ModeRemove {
 			segs = core.Complement(segs, 0, fr.Len())
 		}
 	case proj != nil:
@@ -562,7 +566,7 @@ func (c *cli) smartCut(info *core.TSInfo, src string, proj *core.Project, times 
 			ts = append(ts, [2]float64{b[r[0]].T, b[r[1]].T})
 		}
 		segs = toFrames(ts)
-		if proj.Mode == core.ModeRemove {
+		if proj.Mode == project.ModeRemove {
 			segs = core.Complement(segs, 0, fr.Len())
 		}
 	case c.o.set["--remove"]:
@@ -583,7 +587,7 @@ func (c *cli) smartCut(info *core.TSInfo, src string, proj *core.Project, times 
 		if len(outs) > 1 {
 			ss = segs[n : n+1]
 		}
-		res, err := core.SmartExport(c.ctx, info, fr, ss, out, psize, core.SmartOptions{FFmpeg: ff},
+		res, err := smartcut.SmartExport(c.ctx, info, fr, ss, out, psize, smartcut.SmartOptions{FFmpeg: ff},
 			c.progress("cli.progress.export", n+1, len(outs), filepath.Base(out)))
 		c.endProgress()
 		if err != nil {
@@ -617,7 +621,7 @@ func (c *cli) convert() error {
 	if o.output == "" {
 		return usage("cli.err.missing_output")
 	}
-	opt := core.ConvertOptions{Remux: o.set["--remux"], Codec: o.codec, Quality: o.quality, HD720: o.set["--720p"]}
+	opt := convert.ConvertOptions{Remux: o.set["--remux"], Codec: o.codec, Quality: o.quality, HD720: o.set["--720p"]}
 	if opt.Codec == "" {
 		opt.Codec = "h264"
 	}
@@ -654,7 +658,7 @@ func (c *cli) convert() error {
 		return err
 	}
 	if opt.Remux {
-		if err := core.CanRemux(info); err != nil {
+		if err := convert.CanRemux(info); err != nil {
 			return err
 		}
 	}
@@ -675,7 +679,7 @@ func (c *cli) convert() error {
 		return i18n.Err("err.nothing_to_export")
 	}
 	// 字幕・データ放送は MP4 に入らない。CLI では確かめずに、警告だけ出して続ける
-	if si, err := core.ProbeSource(c.ctx, opt.FFmpeg, src); err == nil && si.LosesData() {
+	if si, err := convert.ProbeSource(c.ctx, opt.FFmpeg, src); err == nil && si.LosesData() {
 		fmt.Fprintln(c.stderr, i18n.T("cli.warning", i18n.T("msg.loses_data")))
 	}
 	outs, err := c.outputs(src, len(ranges), o.set["--join"])
@@ -688,7 +692,7 @@ func (c *cli) convert() error {
 		if len(outs) > 1 {
 			rs = ranges[n : n+1]
 		}
-		res, err := core.Convert(c.ctx, info, rs, out, opt, c.progress("cli.progress.export", n+1, len(outs), filepath.Base(out)))
+		res, err := convert.Convert(c.ctx, info, rs, out, opt, c.progress("cli.progress.export", n+1, len(outs), filepath.Base(out)))
 		c.endProgress()
 		if err != nil {
 			return err

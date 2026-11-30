@@ -1,7 +1,9 @@
-package core
+package project
 
 import (
 	"errors"
+	"github.com/yuki-untitled/kittoku/core"
+	"github.com/yuki-untitled/kittoku/core/smartcut"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,10 +14,10 @@ import (
 // 仕様: docs/spec/project-file.md#受入基準
 
 // 0.5 秒ごとのキーフレームと末尾（10 秒）を持つ境界
-func testBounds() []KF {
-	var b []KF
+func testBounds() []core.KF {
+	var b []core.KF
 	for i := 0; i <= 20; i++ {
-		b = append(b, KF{Pkt: int64(i) * 1000, T: float64(i) * 0.5})
+		b = append(b, core.KF{Pkt: int64(i) * 1000, T: float64(i) * 0.5})
 	}
 	return b
 }
@@ -31,7 +33,7 @@ func writeFile(t *testing.T, path string, data []byte) {
 }
 
 // 3 区間・消す区間モード・結合・m2ts のプロジェクトを、dir/rec.ts と dir/rec.ktk として保存する
-func saveSample(t *testing.T, dir string) (src, proj string, b []KF, ranges [][2]int) {
+func saveSample(t *testing.T, dir string) (src, proj string, b []core.KF, ranges [][2]int) {
 	t.Helper()
 	src = filepath.Join(dir, "rec.ts")
 	writeFile(t, src, []byte(strings.Repeat("録画のかわり", 300000))) // 先頭・末尾の 1MiB を超える大きさ
@@ -180,15 +182,15 @@ func TestProjectSmartFrames(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "rec.ts")
 	writeFile(t, src, []byte("x"))
-	var pics []Picture
+	var pics []smartcut.Picture
 	for i := 0; i < 30; i++ {
 		typ := byte('B')
 		if i%15 == 0 {
 			typ = 'I'
 		}
-		pics = append(pics, Picture{Coded: i, Pkt: int64(i * 10), PTS: int64(i) * 3003, DTS: int64(i) * 3003, Type: typ})
+		pics = append(pics, smartcut.Picture{Coded: i, Pkt: int64(i * 10), PTS: int64(i) * 3003, DTS: int64(i) * 3003, Type: typ})
 	}
-	fr, err := newFrames(pics)
+	fr, err := smartcut.NewFrames(pics)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +218,7 @@ func TestProjectSmartFrames(t *testing.T) {
 
 func TestFramesRebuildEstimate(t *testing.T) {
 	// I B B P B B …（15 枚ごとに I）。表示の順番で並べた一覧
-	var pics []Picture
+	var pics []smartcut.Picture
 	for i := 0; i < 60; i++ {
 		typ := byte('B')
 		switch {
@@ -225,9 +227,9 @@ func TestFramesRebuildEstimate(t *testing.T) {
 		case i%3 == 0:
 			typ = 'P'
 		}
-		pics = append(pics, Picture{Coded: i, Pkt: int64(i), PTS: int64(i) * 3003, DTS: int64(i) * 3003, Type: typ})
+		pics = append(pics, smartcut.Picture{Coded: i, Pkt: int64(i), PTS: int64(i) * 3003, DTS: int64(i) * 3003, Type: typ})
 	}
-	fr, _ := newFrames(pics)
+	fr, _ := smartcut.NewFrames(pics)
 	cases := []struct{ s, e, want int }{
 		{15, 45, 0},  // 両端がキーフレーム
 		{20, 45, 10}, // 先頭: 20〜29（次の I は 30）

@@ -11,6 +11,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/yuki-untitled/kittoku/core/captions"
+	"github.com/yuki-untitled/kittoku/core/project"
+	"github.com/yuki-untitled/kittoku/core/smartcut"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -77,7 +80,7 @@ type bridge struct {
 	mu     sync.Mutex
 	ffmpeg string
 	s      *editor.Session
-	proj   *core.Project // 読み込み中のプロジェクト（loadProject から applyProject まで）
+	proj   *project.Project // 読み込み中のプロジェクト（loadProject から applyProject まで）
 	jobs   map[int]*job
 	nextID int
 }
@@ -195,8 +198,8 @@ func (b *bridge) handle(r request) (any, error) {
 			"video": editor.PlayVideoArgs(s.Info.Path, r.T, w, h), "audio": editor.PlayAudioArgs(s.Info.Path, r.T)}, nil
 	case "playAt": // 再生中の時刻 t の字幕と、サムネイル一覧に並べる位置（現在位置は動かさない）
 		// 仕様: docs/spec/playback.md#再生と停止
-		var screen *core.CaptionScreen
-		if i := core.CaptionAt(s.Captions, r.T); i >= 0 {
+		var screen *captions.CaptionScreen
+		if i := captions.CaptionAt(s.Captions, r.T); i >= 0 {
 			screen = s.Captions[i].Screen
 		}
 		sl := s.PlayStrip(r.T)
@@ -310,7 +313,7 @@ func (b *bridge) startFrames() any {
 	s := b.s
 	j.status = i18n.T("smart.loading")
 	go func() {
-		fr, err := core.LoadFrames(s.Info)
+		fr, err := smartcut.LoadFrames(s.Info)
 		b.update(func() {
 			j.done, j.err = true, err
 			if err == nil && b.s == s {
@@ -357,7 +360,7 @@ func (b *bridge) state() any {
 		segs = append(segs, segOut{g[0], g[1], s.PosT(g[0]), s.PosT(g[1]), s.SegText(n)})
 	}
 	ci, caption := s.CaptionIndex(), ""
-	var screen *core.CaptionScreen // テレビと同じに描くための配置。仕様: docs/spec/captions.md#プレビューに重ねる
+	var screen *captions.CaptionScreen // テレビと同じに描くための配置。仕様: docs/spec/captions.md#プレビューに重ねる
 	if ci >= 0 {
 		caption, screen = s.Captions[ci].Text, s.Captions[ci].Screen
 	}
@@ -384,7 +387,7 @@ func (b *bridge) startCaptions() any {
 	id, j, ctx := b.newJob()
 	s := b.s
 	go func() {
-		cs, err := core.ReadCaptions(s.Info, func() bool { return ctx.Err() != nil })
+		cs, err := captions.ReadCaptions(s.Info, func() bool { return ctx.Err() != nil })
 		b.update(func() {
 			j.done, j.err = true, err
 			if err == nil {
@@ -526,7 +529,7 @@ func (b *bridge) startExport(r request) (any, error) {
 			b.update(func() { j.status = i18n.T("status.exporting", n+1, len(jobs), filepath.Base(jb.Out)) })
 			prog := func(p float64) { b.update(func() { j.progress = (float64(n) + p) / float64(len(jobs)) }) }
 			if smart {
-				_, err = core.SmartExport(ctx, info, fr, jb.Segs, jb.Out, psize, core.SmartOptions{FFmpeg: ff}, prog)
+				_, err = smartcut.SmartExport(ctx, info, fr, jb.Segs, jb.Out, psize, smartcut.SmartOptions{FFmpeg: ff}, prog)
 				if err != nil && ctx.Err() != nil {
 					err = core.ErrCancel
 				}

@@ -9,121 +9,14 @@ package core
 
 import (
 	"bytes"
+	"github.com/yuki-untitled/kittoku/internal/testts"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 )
-
-// ---------------------------------------------------------------- fixtures
-
-type fixtureSet struct {
-	dir       string
-	mpeg2     string // 188byte, MPEG-2 + 音声2本（副音声相当）, 約6秒, GOP 15
-	h264M2TS  string // 192byte, H.264 + AAC（AVCHD 相当）
-	hevc      string // 188byte, HEVC
-	audioOnly string // 映像なし
-	mp4       string // TS ではない
-	wrap      string // PTS/PCR が途中で一周する
-	pmtSwitch string // 前半は音声1本、後半は音声2本（途中で PMT が変わる）
-	pmtSplit  int64  // pmtSwitch の後半が始まるバイト位置
-}
-
-var (
-	fxOnce sync.Once
-	fx     *fixtureSet
-	fxErr  string
-)
-
-func ffmpegAvailable() bool {
-	_, e1 := exec.LookPath("ffmpeg")
-	_, e2 := exec.LookPath("ffprobe")
-	return e1 == nil && e2 == nil
-}
-
-func fixtures(t *testing.T) *fixtureSet {
-	t.Helper()
-	if !ffmpegAvailable() {
-		if os.Getenv("KITTOKU_REQUIRE_FFMPEG") == "1" {
-			t.Fatal("ffmpeg / ffprobe が見つかりません（KITTOKU_REQUIRE_FFMPEG=1）")
-		}
-		t.Skip("ffmpeg / ffprobe が無いため skip")
-	}
-	fxOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "kittoku-test-")
-		if err != nil {
-			fxErr = err.Error()
-			return
-		}
-		f := &fixtureSet{dir: dir}
-		p := func(n string) string { return filepath.Join(dir, n) }
-		video := []string{"-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30000/1001"}
-		tone := func(hz int) []string {
-			return []string{"-f", "lavfi", "-i", "sine=f=" + strconv.Itoa(hz) + ":sample_rate=48000"}
-		}
-		gen := func(out string, args ...string) bool {
-			a := append([]string{"-hide_banner", "-loglevel", "error", "-y"}, args...)
-			a = append(a, out)
-			if b, err := exec.Command("ffmpeg", a...).CombinedOutput(); err != nil {
-				fxErr = "ffmpeg " + strings.Join(a, " ") + ": " + err.Error() + "\n" + string(b)
-				return false
-			}
-			return true
-		}
-		cat := func(parts ...[]string) []string {
-			var o []string
-			for _, x := range parts {
-				o = append(o, x...)
-			}
-			return o
-		}
-		mpeg2 := []string{"-c:v", "mpeg2video", "-g", "15", "-b:v", "1M", "-c:a", "mp2"}
-
-		f.mpeg2 = p("mpeg2.ts")
-		f.h264M2TS = p("h264.m2ts")
-		f.hevc = p("hevc.ts")
-		f.audioOnly = p("audio.ts")
-		f.mp4 = p("sample.mp4")
-		f.wrap = p("wrap.ts")
-		f.pmtSwitch = p("pmtswitch.ts")
-		partA, partB := p("partA.ts"), p("partB.ts")
-
-		ok := gen(f.mpeg2, cat(video, tone(440), tone(880), []string{"-t", "6", "-map", "0:v", "-map", "1:a", "-map", "2:a"}, mpeg2, []string{"-f", "mpegts"})...) &&
-			gen(f.h264M2TS, cat(video, tone(440), []string{"-t", "6", "-c:v", "libx264", "-g", "30", "-c:a", "aac", "-mpegts_m2ts_mode", "1", "-f", "mpegts"})...) &&
-			gen(f.hevc, cat(video, []string{"-t", "6", "-c:v", "libx265", "-x265-params", "keyint=30:min-keyint=30:log-level=error", "-f", "mpegts"})...) &&
-			gen(f.audioOnly, cat(tone(440), []string{"-t", "2", "-c:a", "mp2", "-f", "mpegts"})...) &&
-			gen(f.mp4, cat(video, []string{"-t", "2", "-c:v", "libx264", "-f", "mp4"})...) &&
-			gen(f.wrap, cat(video, tone(440), []string{"-t", "8"}, mpeg2, []string{"-output_ts_offset", "95438", "-f", "mpegts"})...) &&
-			gen(partA, cat(video, tone(440), []string{"-t", "4", "-map", "0:v", "-map", "1:a"}, mpeg2, []string{"-f", "mpegts"})...) &&
-			gen(partB, cat(video, tone(440), tone(880), []string{"-t", "4", "-map", "0:v", "-map", "1:a", "-map", "2:a"}, mpeg2, []string{"-output_ts_offset", "4", "-f", "mpegts"})...)
-		if !ok {
-			return
-		}
-		a, _ := os.ReadFile(partA)
-		b, _ := os.ReadFile(partB)
-		if err := os.WriteFile(f.pmtSwitch, append(append([]byte{}, a...), b...), 0o644); err != nil {
-			fxErr = err.Error()
-			return
-		}
-		f.pmtSplit = int64(len(a))
-		fx = f
-	})
-	if fx == nil {
-		t.Fatalf("テスト用 TS の生成に失敗: %s", fxErr)
-	}
-	return fx
-}
-
-func TestMain(m *testing.M) {
-	code := m.Run()
-	if fx != nil {
-		os.RemoveAll(fx.dir)
-	}
-	os.Exit(code)
-}
 
 // ---------------------------------------------------------------- helpers
 
@@ -146,7 +39,7 @@ func packets(t *testing.T, data []byte, psize int) [][]byte {
 	var out [][]byte
 	for o := 0; o < len(data); o += psize {
 		pk := data[o+hdr : o+psize]
-		if pk[0] != syncByte {
+		if pk[0] != SyncByte {
 			t.Fatalf("パケット %d に同期バイトが無い", o/psize)
 		}
 		out = append(out, pk)
@@ -159,20 +52,20 @@ func pidOf(pk []byte) int { return int(pk[1]&0x1F)<<8 | int(pk[2]) }
 // firstPMT: パケット列の先頭から最初に完成する PMT の ES 一覧
 func firstPMT(t *testing.T, pks [][]byte) []esInfo {
 	t.Helper()
-	pat := &section{}
+	pat := &Section{}
 	pmtPID := -1
-	pmt := &section{}
+	pmt := &Section{}
 	for _, pk := range pks {
 		pid := pidOf(pk)
 		pusi := pk[1]&0x40 != 0
 		if pid == 0 && pmtPID < 0 {
-			if s := pat.feed(pusi, payloadOf(pk, 0)); s != nil {
+			if s := pat.Feed(pusi, PayloadOf(pk, 0)); s != nil {
 				for _, v := range parsePAT(s) {
 					pmtPID = v
 				}
 			}
 		} else if pid == pmtPID {
-			if s := pmt.feed(pusi, payloadOf(pk, 0)); s != nil {
+			if s := pmt.Feed(pusi, PayloadOf(pk, 0)); s != nil {
 				_, es := parsePMT(s)
 				return es
 			}
@@ -219,7 +112,7 @@ func srcBytes(t *testing.T, info *TSInfo, from, to int64) []byte {
 
 // 仕様: docs/spec/ts-input.md#受入基準 1
 func TestScan_MPEG2_188(t *testing.T) {
-	info := mustScan(t, fixtures(t).mpeg2)
+	info := mustScan(t, testts.Fixtures(t).MPEG2)
 	if info.PSize != 188 {
 		t.Errorf("PSize = %d, want 188", info.PSize)
 	}
@@ -237,7 +130,7 @@ func TestScan_MPEG2_188(t *testing.T) {
 
 // 仕様: docs/spec/ts-input.md#受入基準 2
 func TestScan_H264_M2TS(t *testing.T) {
-	info := mustScan(t, fixtures(t).h264M2TS)
+	info := mustScan(t, testts.Fixtures(t).H264M2TS)
 	if info.PSize != 192 {
 		t.Errorf("PSize = %d, want 192", info.PSize)
 	}
@@ -251,7 +144,7 @@ func TestScan_H264_M2TS(t *testing.T) {
 
 // 仕様: docs/spec/ts-input.md#キーフレームの検出（HEVC）
 func TestScan_HEVC(t *testing.T) {
-	info := mustScan(t, fixtures(t).hevc)
+	info := mustScan(t, testts.Fixtures(t).HEVC)
 	if info.CodecName() != "HEVC" {
 		t.Errorf("codec = %s, want HEVC", info.CodecName())
 	}
@@ -262,7 +155,7 @@ func TestScan_HEVC(t *testing.T) {
 
 // 仕様: docs/spec/ts-input.md#受入基準 3
 func TestScan_IgnoresExtension(t *testing.T) {
-	src, _ := os.ReadFile(fixtures(t).mpeg2)
+	src, _ := os.ReadFile(testts.Fixtures(t).MPEG2)
 	p := filepath.Join(t.TempDir(), "renamed.m2ts")
 	os.WriteFile(p, src, 0o644)
 	if info := mustScan(t, p); info.PSize != 188 {
@@ -272,9 +165,9 @@ func TestScan_IgnoresExtension(t *testing.T) {
 
 // 仕様: docs/spec/ts-input.md#受入基準 4
 func TestScan_LeadingGarbage(t *testing.T) {
-	f := fixtures(t)
-	want := mustScan(t, f.mpeg2)
-	src, _ := os.ReadFile(f.mpeg2)
+	f := testts.Fixtures(t)
+	want := mustScan(t, f.MPEG2)
+	src, _ := os.ReadFile(f.MPEG2)
 	p := filepath.Join(t.TempDir(), "garbage.ts")
 	os.WriteFile(p, append(bytes.Repeat([]byte{0x00}, 100), src...), 0o644)
 	got := mustScan(t, p)
@@ -301,26 +194,26 @@ func scanErr(t *testing.T, path, wantSub string) {
 
 // 仕様: docs/spec/ts-input.md#受入基準 5
 func TestScan_NotTS(t *testing.T) {
-	scanErr(t, fixtures(t).mp4, "MPEG-TSとして認識できません")
+	scanErr(t, testts.Fixtures(t).MP4, "MPEG-TSとして認識できません")
 }
 
 // 仕様: docs/spec/ts-input.md#受入基準 6
 func TestScan_NoVideo(t *testing.T) {
-	scanErr(t, fixtures(t).audioOnly, "映像ストリームが見つかりません")
+	scanErr(t, testts.Fixtures(t).AudioOnly, "映像ストリームが見つかりません")
 }
 
 // 仕様: docs/spec/ts-input.md#受入基準 7
 func TestScan_Scrambled(t *testing.T) {
-	f := fixtures(t)
-	vpid := mustScan(t, f.mpeg2).VideoPID
-	data, _ := os.ReadFile(f.mpeg2)
+	f := testts.Fixtures(t)
+	vpid := mustScan(t, f.MPEG2).VideoPID
+	data, _ := os.ReadFile(f.MPEG2)
 	for o := 0; o+188 <= len(data); o += 188 {
 		pk := data[o : o+188]
 		if pidOf(pk) != vpid {
 			continue
 		}
 		pk[3] |= 0x80 // transport_scrambling_control = 10
-		if pl := payloadOf(pk, 0); pl != nil {
+		if pl := PayloadOf(pk, 0); pl != nil {
 			for i := range pl {
 				pl[i] = 0xFF // 暗号化されて読めない状態を模す
 			}
@@ -333,7 +226,7 @@ func TestScan_Scrambled(t *testing.T) {
 
 // 仕様: docs/spec/ts-input.md#受入基準 8
 func TestScan_PTSWrap(t *testing.T) {
-	info := mustScan(t, fixtures(t).wrap)
+	info := mustScan(t, testts.Fixtures(t).Wrap)
 	for i := 1; i < len(info.Keyframes); i++ {
 		if info.Keyframes[i].T < info.Keyframes[i-1].T {
 			t.Fatalf("KF[%d].T=%.3f が KF[%d].T=%.3f より小さい（時刻が巻き戻った）",
@@ -347,7 +240,7 @@ func TestScan_PTSWrap(t *testing.T) {
 
 // 仕様: docs/spec/ts-input.md#受入基準 9
 func TestScan_Cancel(t *testing.T) {
-	_, err := Scan(fixtures(t).mpeg2, nil, func() bool { return true })
+	_, err := Scan(testts.Fixtures(t).MPEG2, nil, func() bool { return true })
 	if err != ErrCancel {
 		t.Errorf("err = %v, want ErrCancel", err)
 	}
@@ -359,7 +252,7 @@ func TestScan_Cancel(t *testing.T) {
 // 出力は「先頭に入れ直した PAT/PMT」＋「元の範囲のパケット（区間より前から続く PES のかけらを除く）」で、
 // 残したパケットは順番も中身も元と 1 バイトも違わない。
 func TestExport_Lossless(t *testing.T) {
-	info := mustScan(t, fixtures(t).mpeg2)
+	info := mustScan(t, testts.Fixtures(t).MPEG2)
 	_, out := export1(t, info, 3, 7, 0, "out.ts")
 	src := packets(t, srcBytes(t, info, info.Keyframes[3].Pkt, info.Keyframes[7].Pkt), 188)
 	got := packets(t, out, 188)
@@ -405,7 +298,7 @@ func TestExport_Lossless(t *testing.T) {
 // ffmpeg で合成した TS は音声の PES をまとめて並べるため、キーフレームが PES の途中に来ない。
 // そこで、音声 PES の途中のパケットを区間の開始にして確かめる（実際の放送ではキーフレームの位置でも起きる）。
 func TestExport_NoPartialPESAtStart(t *testing.T) {
-	info := mustScan(t, fixtures(t).mpeg2)
+	info := mustScan(t, testts.Fixtures(t).MPEG2)
 	all := packets(t, srcBytes(t, info, 0, info.Total), 188)
 	es := firstPMT(t, all)
 	audio := -1
@@ -459,10 +352,10 @@ func TestExport_NoPartialPESAtStart(t *testing.T) {
 
 // 仕様: docs/spec/cut-export.md#受入基準 2
 func TestExport_PlayableFromMidKeyframe(t *testing.T) {
-	f := fixtures(t)
-	info := mustScan(t, f.mpeg2)
+	f := testts.Fixtures(t)
+	info := mustScan(t, f.MPEG2)
 	out, _ := export1(t, info, 4, 8, 0, "mid.ts")
-	want := ffprobe(t, "-show_entries", "stream=codec_type", "-of", "csv=p=0", f.mpeg2)
+	want := ffprobe(t, "-show_entries", "stream=codec_type", "-of", "csv=p=0", f.MPEG2)
 	got := ffprobe(t, "-show_entries", "stream=codec_type", "-of", "csv=p=0", out)
 	if got != want {
 		t.Errorf("ストリーム構成 = %q, want %q", got, want)
@@ -475,7 +368,7 @@ func TestExport_PlayableFromMidKeyframe(t *testing.T) {
 
 // 仕様: docs/spec/cut-export.md#受入基準 3（字幕・データ放送・副音声を含む全 PID が残る）
 func TestExport_KeepsAllPIDs(t *testing.T) {
-	info := mustScan(t, fixtures(t).mpeg2)
+	info := mustScan(t, testts.Fixtures(t).MPEG2)
 	_, out := export1(t, info, 2, 9, 0, "pids.ts")
 	set := func(pks [][]byte) map[int]bool {
 		m := map[int]bool{}
@@ -498,9 +391,9 @@ func TestExport_KeepsAllPIDs(t *testing.T) {
 
 // 仕様: docs/spec/cut-export.md#受入基準 4
 func TestExport_PMTSwitch(t *testing.T) {
-	f := fixtures(t)
-	info := mustScan(t, f.pmtSwitch)
-	split := f.pmtSplit / 188
+	f := testts.Fixtures(t)
+	info := mustScan(t, f.PMTSwitch)
+	split := f.PMTSplit / 188
 	var before, after = -1, -1
 	for i, k := range info.Keyframes {
 		if k.Pkt < split-200 && i+1 < len(info.Keyframes) && info.Keyframes[i+1].Pkt < split {
@@ -525,7 +418,7 @@ func TestExport_PMTSwitch(t *testing.T) {
 
 // 仕様: docs/spec/cut-export.md#受入基準 5
 func TestExport_ContinuityCounter(t *testing.T) {
-	info := mustScan(t, fixtures(t).mpeg2)
+	info := mustScan(t, testts.Fixtures(t).MPEG2)
 	_, out := export1(t, info, 3, 8, 0, "cc.ts")
 	last := map[int]int{}
 	for i, pk := range packets(t, out, 188) {
@@ -552,9 +445,9 @@ func TestExport_ContinuityCounter(t *testing.T) {
 // 元の録画で PAT/PMT の連続性カウンタが飛んでいても（受信不良でパケットが欠けた録画など）、
 // 先頭に入れ直した PAT/PMT から、続く元の PAT/PMT へカウンタがつながる。
 func TestExport_ContinuityCounter_SourceGaps(t *testing.T) {
-	f := fixtures(t)
-	pmtPID := mustScan(t, f.mpeg2).PMTPID
-	data, _ := os.ReadFile(f.mpeg2)
+	f := testts.Fixtures(t)
+	pmtPID := mustScan(t, f.MPEG2).PMTPID
+	data, _ := os.ReadFile(f.MPEG2)
 	n := 0
 	for o := 0; o+188 <= len(data); o += 188 {
 		if pid := pidOf(data[o:]); pid == 0 || pid == pmtPID {
@@ -585,7 +478,7 @@ func TestExport_ContinuityCounter_SourceGaps(t *testing.T) {
 
 // 仕様: docs/spec/cut-export.md#受入基準 6
 func TestExport_TSToM2TS(t *testing.T) {
-	info := mustScan(t, fixtures(t).mpeg2)
+	info := mustScan(t, testts.Fixtures(t).MPEG2)
 	_, out := export1(t, info, 2, 6, 192, "out.m2ts")
 	packets(t, out, 192) // 192 バイトで同期が取れること
 	var prev uint32
@@ -607,7 +500,7 @@ func TestExport_TSToM2TS(t *testing.T) {
 
 // 仕様: docs/spec/cut-export.md#受入基準 7
 func TestExport_M2TSToTS(t *testing.T) {
-	info := mustScan(t, fixtures(t).h264M2TS)
+	info := mustScan(t, testts.Fixtures(t).H264M2TS)
 	if len(info.Keyframes) < 4 {
 		t.Fatalf("keyframes = %d", len(info.Keyframes))
 	}
@@ -629,7 +522,7 @@ func TestExport_M2TSToTS(t *testing.T) {
 
 // 仕様: docs/spec/cut-export.md#受入基準 9
 func TestExport_Join(t *testing.T) {
-	info := mustScan(t, fixtures(t).mpeg2)
+	info := mustScan(t, testts.Fixtures(t).MPEG2)
 	k := info.Keyframes
 	segs := [][2]int64{{k[1].Pkt, k[3].Pkt}, {k[5].Pkt, k[6].Pkt}, {k[8].Pkt, k[10].Pkt}}
 	out := filepath.Join(t.TempDir(), "join.ts")
@@ -667,7 +560,7 @@ func TestExport_Join(t *testing.T) {
 
 // 仕様: docs/spec/cut-export.md#受入基準 10
 func TestExport_CancelLeavesNothing(t *testing.T) {
-	info := mustScan(t, fixtures(t).mpeg2)
+	info := mustScan(t, testts.Fixtures(t).MPEG2)
 	dir := t.TempDir()
 	out := filepath.Join(dir, "cancel.ts")
 	seg := [][2]int64{{info.Keyframes[0].Pkt, info.Total}}
@@ -683,7 +576,7 @@ func TestExport_CancelLeavesNothing(t *testing.T) {
 
 // 仕様: docs/spec/cut-export.md#カット位置（時刻指定は外側のキーフレームに広げる）
 func TestSnapRange(t *testing.T) {
-	info := mustScan(t, fixtures(t).mpeg2)
+	info := mustScan(t, testts.Fixtures(t).MPEG2)
 	k := info.Keyframes
 	t0 := (k[2].T + k[3].T) / 2
 	t1 := (k[6].T + k[7].T) / 2

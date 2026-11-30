@@ -16,6 +16,12 @@
     "sha256": "7b8424d3ff319a73b4b46f6a55202e05b436f0e42ef6113d9ec6cb41cf28c465",
     "member": "bin/ffmpeg.exe"
   },
+  "linux-amd64": {
+    "_comment": "配布はしない。CI のテストで、配るものと同じ版の ffmpeg・ffprobe を使うため",
+    "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-29-12-41/ffmpeg-n9.1-7-gb19b76de55-linux64-gpl-9.1.tar.xz",
+    "sha256": "174d3aa86fef2000c7546fca7c6a6d30430c2eba0eaf4cbfa82dc494ce9d7171",
+    "member": "bin/ffmpeg"
+  },
   "macos-arm64": {
     "url": "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffmpeg.zip",
     "sha256": "1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1",

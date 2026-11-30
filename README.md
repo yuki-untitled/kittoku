@@ -89,7 +89,7 @@ Go 1.24 以降が必要です。外部の Go ライブラリには依存して�
 
 ```sh
 # Windows 版（どの OS からでもクロスコンパイルできます）
-GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w" -o kittoku.exe ./cmd/kittoku
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w" -o kittoku.exe ./windows
 
 # Mac 版（macOS と Xcode が必要。mac/build/kittoku.app ができます）
 mac/build.sh
@@ -122,10 +122,15 @@ kittoku-cli --help
 ## 構成
 | パス | 内容 |
 |---|---|
-| `core/` | TS の解析・無劣化カット・スマートカット・MP4 変換・字幕（OS 共通） |
+| `core/` | TS の解析と無劣化カット（OS 共通）。下の package が使う TS の読み書きの部品も持つ |
+| `core/captions/` | 字幕（ARIB STD-B24）の読み取りと配置、SRT |
+| `core/smartcut/` | スマートカット（MPEG-2 のフレーム単位のカット） |
+| `core/convert/` | MP4 への入れ替え・変換 |
+| `core/project/` | プロジェクトファイル（.ktk） |
 | `internal/editor/` | 編集の状態（Windows 版・Mac 版で共通） |
+| `internal/testts/`・`internal/sampletest/` | テスト用の TS の合成と、実際の録画を使うテストの土台 |
 | `i18n/` | 日本語と英語の文言（Windows 版・Mac 版で共通） |
-| `cmd/kittoku/` | Windows 版 GUI |
+| `windows/` | Windows 版 GUI（Win32） |
 | `mac/` | Mac 版 GUI（SwiftUI。`mac/bridge/` が Go の core とのつなぎ） |
 | `cmd/kittoku-cli/` | コマンドライン版 |
 | `assets/icon/` | アプリアイコン（`icon.swift` で描き、`tools/mkicons.sh` で各 OS の形式にする） |

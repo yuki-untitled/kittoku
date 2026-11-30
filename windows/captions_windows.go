@@ -4,6 +4,7 @@ package main
 // 仕様: docs/spec/captions.md
 
 import (
+	"github.com/yuki-untitled/kittoku/core/captions"
 	"math"
 	"strings"
 	"syscall"
@@ -57,7 +58,7 @@ func (a *App) loadCaptions() {
 	a.captions, a.capLoaded = nil, false
 	a.refreshCaptionList()
 	go func() {
-		cs, err := core.ReadCaptions(info, nil)
+		cs, err := captions.ReadCaptions(info, nil)
 		a.post(func() {
 			if a.info != info {
 				return // 読んでいる間に別のファイルを開いた
@@ -83,7 +84,7 @@ func (a *App) refreshCaptionList() {
 		call(pSendMessageW, a.capList, lbAddString, 0, uintptr(unsafe.Pointer(w16(i18n.T("captions.none")))))
 		return
 	}
-	q := strings.TrimSpace(core.FoldForSearch(getText(a.edSearch)))
+	q := strings.TrimSpace(captions.FoldForSearch(getText(a.edSearch)))
 	for i, c := range a.captions {
 		if q != "" && !containsFold(c.Text, q) {
 			continue
@@ -96,7 +97,7 @@ func (a *App) refreshCaptionList() {
 }
 
 func containsFold(text, foldedQuery string) bool {
-	return strings.Contains(core.FoldForSearch(text), foldedQuery)
+	return strings.Contains(captions.FoldForSearch(text), foldedQuery)
 }
 
 // syncCaptionSel は、現在位置の字幕を一覧で選んだ状態にする（強調）。選び直しの通知は来ないので移動はしない。
@@ -127,7 +128,7 @@ func (a *App) captionIndex() int {
 	if !a.need() {
 		return -1
 	}
-	return core.CaptionAt(a.captions, a.displayT()) // 再生中は再生している時刻の字幕
+	return captions.CaptionAt(a.captions, a.displayT()) // 再生中は再生している時刻の字幕
 }
 
 // drawCaption は、現在位置の字幕を、テレビと同じ見た目（位置・大きさ・色・背景・ルビ・外字の絵）でプレビューに重ねる。
@@ -244,7 +245,7 @@ func fillAlpha(dc uintptr, r RECT, c [4]uint8) {
 }
 
 // drawGlyph は、外字の絵を、文字の色で枠 g に描く。
-func drawGlyph(dc uintptr, gl *core.DRCSGlyph, g RECT, fg [4]uint8) {
+func drawGlyph(dc uintptr, gl *captions.DRCSGlyph, g RECT, fg [4]uint8) {
 	if gl.W <= 0 || gl.H <= 0 {
 		return
 	}

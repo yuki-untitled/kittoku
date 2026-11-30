@@ -8,6 +8,8 @@ import (
 	"context"
 	"fmt"
 	"github.com/yuki-untitled/kittoku/core"
+	"github.com/yuki-untitled/kittoku/core/captions"
+	"github.com/yuki-untitled/kittoku/core/smartcut"
 	"github.com/yuki-untitled/kittoku/i18n"
 	"os"
 	"os/exec"
@@ -373,7 +375,7 @@ type App struct {
 	// 字幕。仕様: docs/spec/captions.md
 	edSearch, capList uintptr
 	capTab            bool // 区間リストの欄に字幕の一覧を出している
-	captions          []core.Caption
+	captions          []captions.Caption
 	capLoaded         bool
 	capRows           []int // 一覧の各行の字幕の番号
 	showCaptions      bool
@@ -397,7 +399,7 @@ type App struct {
 	removeMode bool
 	// smart: スマートカット。オンのとき位置（cur・inB・outB・segs）はフレームの番号。仕様: docs/spec/smart-cut.md
 	smart bool
-	fr    *core.Frames
+	fr    *smartcut.Frames
 	// projPath: 開いている / 保存したプロジェクト。dirty: 未保存の変更がある。仕様: docs/spec/project-file.md
 	projPath string
 	dirty    bool

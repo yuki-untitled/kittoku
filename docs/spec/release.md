@@ -44,7 +44,7 @@
   - ハードウェアエンコード: Windows は Media Foundation / Intel・NVIDIA・AMD の各方式、Mac は VideoToolbox
 - Windows 版には、BtbN/FFmpeg-Builds の GPL 版（x64・arm64）を同梱する。上の機能をすべて含み、両方の CPU 向けがそろう定番のビルドのため
 - Mac 版には、Martin Riedl さんのビルドサーバー（ffmpeg.martin-riedl.de）のリリース版の、Apple Silicon 用と Intel 用を同梱する。両方を 1 つのユニバーサル版にまとめるだけで、ほかの変更はしない。上の機能をすべて含み、ほかのライブラリに頼らずに単体で動き（macOS 12 以降）、ビルドした人の署名が付いているため
-- Windows 版と Mac 版で、同じ版の FFmpeg を使う（初版は 9.1）
+- Windows 版と Mac 版で、同じ版の FFmpeg を使う（初版は 9.1）。自動テストも、同じ版の ffmpeg で行う（OS の標準の ffmpeg は版が違い、スマートカットのオプションの違いで、配るものでは起きない失敗が出たため）
 - 使うビルドは、取得先と SHA-256 をリポジトリに書いて固定する。パッケージを作るたびに取得して照合し、一致しなければパッケージを作らない
 - BtbN の日付つきのビルドは、各月の最後のものだけが 2 年間残り、ほかは 14 日で消える。固定するのは、月の最後のビルドにする
 - Martin Riedl さんのビルドは、Intel 用のリリース版を 2027 年 1 月で終える予定。それ以降に FFmpeg の版を上げるときは、Intel 用の入手先を選び直す

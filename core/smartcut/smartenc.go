@@ -1,4 +1,4 @@
-package core
+package smartcut
 
 // スマートカットで、端の部分を ffmpeg で作り直す。
 // 仕様: docs/spec/smart-cut.md#書き出しの結果
@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/yuki-untitled/kittoku/core"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -78,11 +79,11 @@ func (j *encodeJob) encode(ctx context.Context) ([]m2vPicture, error) {
 	}
 	args = append(args, "-f", "mpeg2video", "-y", out)
 	cmd := exec.CommandContext(ctx, j.FFmpeg, args...)
-	hideWindow(cmd)
+	core.HideWindow(cmd)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("ffmpeg: %v: %s", err, lastLine(stderr.String()))
+		return nil, fmt.Errorf("ffmpeg: %v: %s", err, core.LastLine(stderr.String()))
 	}
 	es, err := os.ReadFile(out)
 	if err != nil {
@@ -100,12 +101,4 @@ func (j *encodeJob) encode(ctx context.Context) ([]m2vPicture, error) {
 		return nil, fmt.Errorf("ffmpeg の出力が元の映像の設定と合いません（%dx%d）", seq.Width, seq.Height)
 	}
 	return pics, nil
-}
-
-func lastLine(s string) string {
-	s = strings.TrimSpace(s)
-	if i := strings.LastIndexByte(s, '\n'); i >= 0 {
-		return s[i+1:]
-	}
-	return s
 }

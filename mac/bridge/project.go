@@ -7,8 +7,8 @@ package main
 
 import (
 	"errors"
+	"github.com/yuki-untitled/kittoku/core/project"
 
-	"github.com/yuki-untitled/kittoku/core"
 	"github.com/yuki-untitled/kittoku/i18n"
 )
 
@@ -19,11 +19,11 @@ func (b *bridge) saveProject(r request) (any, error) {
 		return nil, errors.New(i18n.T("msg.nothing_to_save"))
 	}
 	p := b.s.Project()
-	p.Output = core.ProjectOutput{Format: r.Format, Join: r.Join}
+	p.Output = project.ProjectOutput{Format: r.Format, Join: r.Join}
 	if r.Format == "mp4" {
 		p.Output.Codec, p.Output.Quality, p.Output.HD720 = r.Codec, r.Quality, r.HD720
 	}
-	if err := core.SaveProject(r.Path, b.s.Info.Path, p); err != nil {
+	if err := project.SaveProject(r.Path, b.s.Info.Path, p); err != nil {
 		return nil, errors.New(i18n.T("msg.save_failed", err))
 	}
 	return map[string]any{}, nil
@@ -33,7 +33,7 @@ func (b *bridge) saveProject(r request) (any, error) {
 // 新しい kittoku で保存された読めない形式なら、更新を促す文のエラーになる。
 // 仕様: docs/spec/project-file.md#読み込み
 func (b *bridge) loadProject(path string) (any, error) {
-	p, err := core.LoadProject(path)
+	p, err := project.LoadProject(path)
 	if err != nil {
 		return nil, err
 	}

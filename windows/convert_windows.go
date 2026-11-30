@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"github.com/yuki-untitled/kittoku/core/convert"
 	"path/filepath"
 	"time"
 	"unsafe"
@@ -74,8 +75,8 @@ func comboIndex(h uintptr, n int) int {
 }
 
 // convertOptions は、画面で選んだ MP4 の設定。
-func (a *App) convertOptions() core.ConvertOptions {
-	return core.ConvertOptions{
+func (a *App) convertOptions() convert.ConvertOptions {
+	return convert.ConvertOptions{
 		FFmpeg:  a.ffmpeg,
 		Remux:   outFormats[a.outFormatIndex()].id == "mp4-remux",
 		Codec:   convCodecs[comboIndex(a.cmbCodec, 3)],
@@ -107,7 +108,7 @@ func (a *App) onFormatChange() {
 		sendMsg(a.cmbFmt, cbSetCurSel, 0, 0)
 	} else if id == "mp4-remux" && a.info != nil {
 		reason := ""
-		if err := core.CanRemux(a.info); err != nil {
+		if err := convert.CanRemux(a.info); err != nil {
 			reason = err.Error()
 		} else if a.smart {
 			reason = i18n.T("msg.smart_no_remux")
@@ -156,8 +157,8 @@ func (a *App) exportMP4(jobs []convJob, finish func(outs []string, err error)) {
 		cancel()
 	}()
 	go func() {
-		si, perr := core.ProbeSource(ctx, opt.FFmpeg, info.Path)
-		est, eerr := core.EstimateConvert(ctx, info, all, opt)
+		si, perr := convert.ProbeSource(ctx, opt.FFmpeg, info.Path)
+		est, eerr := convert.EstimateConvert(ctx, info, all, opt)
 		a.post(func() {
 			if ctx.Err() != nil {
 				cancel()
@@ -189,7 +190,7 @@ func (a *App) exportMP4(jobs []convJob, finish func(outs []string, err error)) {
 	}()
 }
 
-func (a *App) runConvert(ctx context.Context, cancel func(), info *core.TSInfo, opt core.ConvertOptions, jobs []convJob, finish func([]string, error)) {
+func (a *App) runConvert(ctx context.Context, cancel func(), info *core.TSInfo, opt convert.ConvertOptions, jobs []convJob, finish func([]string, error)) {
 	defer cancel()
 	var outs []string
 	var err error
@@ -198,8 +199,8 @@ func (a *App) runConvert(ctx context.Context, cancel func(), info *core.TSInfo, 
 	for n, j := range jobs {
 		nn, name := n, filepath.Base(j.out)
 		last := -1
-		var res core.ConvertResult
-		res, err = core.Convert(ctx, info, j.ranges, j.out, opt, func(p float64) {
+		var res convert.ConvertResult
+		res, err = convert.Convert(ctx, info, j.ranges, j.out, opt, func(p float64) {
 			if v := int(p * 200); v != last {
 				last = v
 				total := (float64(nn) + p) / float64(len(jobs))

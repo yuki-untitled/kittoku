@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"github.com/yuki-untitled/kittoku/core/smartcut"
 	"path/filepath"
 	"sort"
 	"time"
@@ -70,7 +71,7 @@ func (a *App) smartReason() string {
 	if a.info == nil {
 		return ""
 	}
-	if err := core.SmartSupported(a.info); err != nil {
+	if err := smartcut.SmartSupported(a.info); err != nil {
 		return err.Error()
 	}
 	if a.ffmpeg == "" {
@@ -134,7 +135,7 @@ func (a *App) withFrames(fn func()) {
 	a.setBusy(true)
 	setText(a.lblStatus, i18n.T("smart.loading"))
 	go func() {
-		fr, err := core.LoadFrames(info)
+		fr, err := smartcut.LoadFrames(info)
 		a.post(func() {
 			a.setBusy(false)
 			if a.info != info {
@@ -267,7 +268,7 @@ func (a *App) smartExport(jobs []smartJob, psize int, done func(outs []string, e
 				setText(a.lblStatus, i18n.T("status.exporting", nn+1, len(jobs), baseName(j.out)))
 			})
 			last := -1
-			_, err = core.SmartExport(ctx, info, fr, j.segs, j.out, psize, core.SmartOptions{FFmpeg: ff}, func(p float64) {
+			_, err = smartcut.SmartExport(ctx, info, fr, j.segs, j.out, psize, smartcut.SmartOptions{FFmpeg: ff}, func(p float64) {
 				if v := int(p * 200); v != last {
 					last = v
 					a.post(func() { a.setProgress((float64(nn) + p) / float64(len(jobs))) })
