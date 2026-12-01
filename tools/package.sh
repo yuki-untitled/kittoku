@@ -2,7 +2,9 @@
 # 配布パッケージを作る。ffmpeg は tools/fetch-ffmpeg.sh で取得・照合して同梱する。
 # 使い方: tools/package.sh <バージョン（例 0.1.0）> <windows-amd64|windows-arm64|macos> [出力先（既定 dist）]
 #   windows-*: どの OS でも作れる（Go のクロスコンパイル）。出力 kittoku-<版>-windows-{x64,arm64}.zip
-#   macos:     macOS で作る（Xcode が要る）。出力 kittoku-<版>-macos.dmg（ユニバーサル版）
+#              中身は kittoku.exe（画面・CLI・ffmpeg をすべて内包）と、ライセンス・README だけ
+#   macos:     macOS で作る（Xcode が要る）。出力 kittoku-<版>-macos.dmg（ユニバーサル版。中身は kittoku.app だけ。
+#              ffmpeg・kittoku-cli・ライセンス・README はアプリの中）
 # 仕様: docs/spec/release.md
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -38,9 +40,14 @@ case "$target" in
     name="kittoku-$ver-windows-$label"
     dir="$work/$name"
     mkdir -p "$dir"
-    GOOS=windows GOARCH=$arch go build -trimpath -ldflags "-H windowsgui -s -w $ldver" -o "$dir/kittoku.exe" ./windows
-    GOOS=windows GOARCH=$arch go build -trimpath -ldflags "-s -w $ldver" -o "$dir/kittoku-cli.exe" ./cmd/kittoku-cli
-    tools/fetch-ffmpeg.sh "$target" "$dir" >/dev/null
+    # ffmpeg を圧縮して kittoku.exe に内包する（初めて使うときに %LOCALAPPDATA%\kittoku へ取り出す）。
+    # CLI としても使えるよう、コンソールのアプリとして作る（-H windowsgui を付けない）。仕様: docs/spec/release.md#windows-版
+    tools/fetch-ffmpeg.sh "$target" "$work/ff" >/dev/null
+    gz="$root/windows/ffmpeg.exe.gz"
+    trap 'rm -rf "$work" "$gz"' EXIT
+    gzip -9 -c "$work/ff/ffmpeg.exe" > "$gz"
+    GOOS=windows GOARCH=$arch go build -trimpath -tags embedffmpeg -ldflags "-s -w $ldver" -o "$dir/kittoku.exe" ./windows
+    rm -f "$gz"
     cp "${docs[@]}" "$dir/"
     rm -f "$dist/$name.zip"
     (cd "$work" && zip -qr -X "$dist/$name.zip" "$name")
@@ -50,22 +57,14 @@ case "$target" in
     name="kittoku-$ver-macos"
     tools/fetch-ffmpeg.sh macos-universal "$work/ffmpeg" >/dev/null
     KITTOKU_VERSION="$ver" KITTOKU_FFMPEG="$work/ffmpeg/ffmpeg" mac/build.sh release >/dev/null
-    # kittoku-cli（ユニバーサル版）・README・ライセンスは Extras フォルダにまとめる
-    extras="$work/Extras"
-    mkdir -p "$extras"
-    for arch in arm64 amd64; do
-      GOOS=darwin GOARCH=$arch go build -trimpath -ldflags "-s -w $ldver" -o "$work/cli-$arch" ./cmd/kittoku-cli
-    done
-    lipo -create "$work/cli-arm64" "$work/cli-amd64" -output "$extras/kittoku-cli"
-    codesign --force --sign - "$extras/kittoku-cli" >/dev/null 2>&1 || true
-    cp "${docs[@]}" "$extras/"
+    # kittoku-cli・ライセンス・README は kittoku.app の中に入っている（mac/build.sh）。dmg の中身はアプリだけ
     # 開くと、kittoku.app を Applications フォルダへドラッグする定番の窓になる dmg を作る（dmgbuild。版は固定）
     swift tools/dmg/background.swift "$work"
     tiffutil -cathidpicheck "$work/bg.png" "$work/bg@2x.png" -out "$work/bg.tiff" >/dev/null 2>&1
     python3 -m venv "$work/venv"
     "$work/venv/bin/pip" install -q --disable-pip-version-check -r tools/dmg/requirements.txt
     rm -f "$dist/$name.dmg"
-    "$work/venv/bin/dmgbuild" -s tools/dmg/settings.py -D app="$root/mac/build/kittoku.app" -D extras="$extras" \
+    "$work/venv/bin/dmgbuild" -s tools/dmg/settings.py -D app="$root/mac/build/kittoku.app" \
       -D background="$work/bg.tiff" "kittoku $ver" "$dist/$name.dmg" >/dev/null
     echo "$dist/$name.dmg"
     ;;

@@ -8,11 +8,20 @@ import (
 	"strings"
 )
 
-// FindFFmpeg は ffmpeg を、アプリに同梱されたもの → PATH → OS ごとの一般的なインストール先の順に探す。
+// Bundled は、アプリの中に入れた ffmpeg を使える形にして、その場所を返す（無ければ ""）。
+// Windows の kittoku.exe は ffmpeg を内包していて、初めて使うときに取り出す（windows/ffmpeg_windows.go）。
+var Bundled func() string
+
+// FindFFmpeg は ffmpeg を、アプリに内包・同梱されたもの → PATH → OS ごとの一般的なインストール先の順に探す。
 // 見つからなければ "" を返す。
 // 仕様: docs/spec/preview.md#ffmpeg
 // 仕様: docs/spec/smart-cut.md#ffmpeg
 func FindFFmpeg() string {
+	if Bundled != nil {
+		if p := Bundled(); p != "" {
+			return p
+		}
+	}
 	name := "ffmpeg"
 	if runtime.GOOS == "windows" {
 		name = "ffmpeg.exe"

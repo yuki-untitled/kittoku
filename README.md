@@ -31,7 +31,7 @@ kittoku で切っとく、tottoku でとっとく。tottoku のカット編集�
 ダウンロードしたファイルが壊れていないかは、同じ場所にある `kittoku-<版>-SHA256SUMS.txt` の値と比べて確かめられます。
 
 ### Windows
-1. zip を右クリックして「すべて展開」し、できたフォルダの `kittoku.exe` を起動します。インストールは要りません
+1. zip を右クリックして「すべて展開」し、できたフォルダの `kittoku.exe` を起動します。インストールは要りません。`kittoku.exe` 1 つに ffmpeg とコマンドライン版も入っています（ffmpeg は、初めて使うときに `%LOCALAPPDATA%\kittoku` へ取り出します）。Windows 11 24H2 より前の Windows では、起動したときに黒い窓が一瞬出て消えます。コマンドラインでも使えるようにしているためで、問題はありません
 2. 初めて起動すると「Windows によって PC が保護されました」と出ることがあります。署名をしていないためです。「詳細情報」を押し、「実行」を押すと起動します（次からは出ません）
 
 ### Mac
@@ -39,7 +39,7 @@ kittoku で切っとく、tottoku でとっとく。tottoku のカット編集�
 2. 初めて起動すると「開けません」「開発元を確認できません」と出ます。署名と公証をしていないためです。次のどちらかで起動を許可してください（一度だけで済みます）
    - macOS 15 以降: 「完了」で閉じたあと、「システム設定」→「プライバシーとセキュリティ」を開き、下の方の「“kittoku”は開発元を確認できないため…」の横の「このまま開く」を押して、パスワードを入れます
    - macOS 14: Finder で `kittoku.app` を右クリック（または Control キーを押しながらクリック）して「開く」を選び、出てきた画面で「開く」を押します
-3. コマンドライン版の `kittoku-cli` は、dmg の「Extras」フォルダに入っています。使うときは、好きな場所にコピーしてください（ffmpeg は、`kittoku.app` の中のものを使います）
+3. コマンドライン版の `kittoku-cli` は、`kittoku.app` の中（`/Applications/kittoku.app/Contents/MacOS/kittoku-cli`）に入っています（下の「コマンドライン版」）
 
 ## 使い方
 1. kittoku を起動し、ファイルをウィンドウにドラッグ&ドロップする（または「ファイルを開く」）
@@ -86,19 +86,19 @@ CM のように「いらない部分」を選ぶほうが楽なときは、区�
 - AVCHD の BDMV フォルダの中から切り出した場合、出力は単体の .MTS/.M2TS ファイルになります。プレイリスト（.MPL）などは更新しないので、カメラやレコーダーで再生するためのディスク構造にはなりません
 
 ## プレビューと ffmpeg
-配布パッケージには ffmpeg を同梱していて、プレビュー・サムネイル・再生・スマートカット・MP4 への書き出しに使います。無劣化カットそのものには ffmpeg を使わないので、ffmpeg がなくてもカットと書き出しはできます。
+配布パッケージには ffmpeg を同梱していて（Windows は `kittoku.exe` の中、Mac は `kittoku.app` の中）、プレビュー・サムネイル・再生・スマートカット・MP4 への書き出しに使います。無劣化カットそのものには ffmpeg を使わないので、ffmpeg がなくてもカットと書き出しはできます。
 
 ## ソースからビルド
 Go 1.24 以降が必要です。外部の Go ライブラリには依存していません。
 
 ```sh
 # Windows 版（どの OS からでもクロスコンパイルできます）
-GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w" -o kittoku.exe ./windows
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o kittoku.exe ./windows   # ffmpeg を内包するのは tools/package.sh
 
 # Mac 版（macOS と Xcode が必要。mac/build/kittoku.app ができます）
 mac/build.sh
 
-# コマンドライン版
+# コマンドライン版（macOS・Linux 用）
 go build -o kittoku-cli ./cmd/kittoku-cli
 
 # 配布パッケージ（ffmpeg を取得して同梱します。dist/ にできます）
@@ -108,7 +108,9 @@ tools/package.sh 0.1.0 windows-amd64   # windows-arm64 / macos も同じ
 ## コマンドライン版（kittoku-cli）
 画面を使わずに、まとめて・自動で切るためのコマンドです。Windows・macOS・Linux で動きます。
 
-配布パッケージに `kittoku-cli`（Windows は `kittoku-cli.exe`）が入っています。
+- **Windows**: `kittoku.exe` にコマンドを付けて使います（例: `kittoku.exe info 録画.ts`）。下の例の `kittoku-cli` を `kittoku.exe` に読み替えてください
+- **Mac**: `/Applications/kittoku.app/Contents/MacOS/kittoku-cli` です。`ln -s /Applications/kittoku.app/Contents/MacOS/kittoku-cli /usr/local/bin/kittoku-cli` のようにリンクを作ると、`kittoku-cli` だけで使えます
+- **Linux**: ソースからビルドしてください（ffmpeg は別に入れてください）
 
 ```sh
 kittoku-cli info 録画.ts
@@ -134,9 +136,9 @@ kittoku-cli --help
 | `internal/editor/` | 編集の状態（Windows 版・Mac 版で共通） |
 | `internal/testts/`・`internal/sampletest/` | テスト用の TS の合成と、実際の録画を使うテストの土台 |
 | `i18n/` | 日本語と英語の文言（Windows 版・Mac 版で共通） |
-| `windows/` | Windows 版 GUI（Win32） |
+| `windows/` | Windows 版（Win32 の画面。コマンドラインと ffmpeg も入る） |
 | `mac/` | Mac 版 GUI（SwiftUI。`mac/bridge/` が Go の core とのつなぎ） |
-| `cmd/kittoku-cli/` | コマンドライン版 |
+| `cmd/kittoku-cli/`・`internal/cli/` | コマンドライン版（Windows では `kittoku.exe` に入る） |
 | `assets/icon/` | アプリアイコン（`icon.swift` で描き、`tools/mkicons.sh` で各 OS の形式にする） |
 | `tools/` | 配布パッケージの作成（`package.sh`、Mac の dmg の窓は `dmg/`）、同梱する ffmpeg の取得（`fetch-ffmpeg.sh`・`ffmpeg.json`）、Windows 用のリソース（マニフェストとアイコン）の生成（`mksyso.py`） |
 | `docs/spec/` | 仕様 |

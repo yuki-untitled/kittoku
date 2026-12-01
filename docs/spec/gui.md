@@ -125,7 +125,7 @@
 ## 制約・関連機能
 - 入力の解析は [ts-input.md](ts-input.md)、書き出しは [cut-export.md](cut-export.md)
 - 日英の切り替えは [i18n.md](i18n.md)、プレビューとサムネイル一覧の詳細は [preview.md](preview.md)、消す区間の指定は [remove-mode.md](remove-mode.md)、スマートカットは [smart-cut.md](smart-cut.md)
-- Windows 版は zip（kittoku.exe と ffmpeg を同じフォルダに入れたもの）を展開するだけで使え、インストール不要とする。Mac 版は ffmpeg を中に入れた .app として配布する
+- Windows 版は zip を展開するだけで使え、インストール不要とする（`kittoku.exe` 1 つに ffmpeg も入っている）。Mac 版は ffmpeg を中に入れた .app として配布する（[release.md](release.md)）
 - 同梱する ffmpeg のライセンス文と、ソースの入手先を配布パッケージに含める
 - Mac 版では、キー操作を macOS の慣習に合わせる。先頭 / 末尾は Home / End（fn + ← / →）、ファイルを開くは ⌘O。⌘ + ← / → は、スマートカットのキーフレームへの移動に使う（[smart-cut.md](smart-cut.md)）。I / O / A のショートカットは Windows 版とそろえる
 - Mac 版では、言語の切り替えをメニューではなく環境設定（⌘,）に置き、「表示」メニューに「サムネイル一覧」を置く。書き出し中にアプリを終了したときは、中止して `.part` が消えるまで待ってから終える

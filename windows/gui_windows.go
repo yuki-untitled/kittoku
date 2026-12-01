@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"github.com/yuki-untitled/kittoku/core"
 	"github.com/yuki-untitled/kittoku/i18n"
+	"github.com/yuki-untitled/kittoku/internal/cli"
 	"github.com/yuki-untitled/kittoku/internal/editor"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -35,69 +37,71 @@ var (
 	comdlg32 = syscall.NewLazyDLL("comdlg32.dll")
 	shell32  = syscall.NewLazyDLL("shell32.dll")
 
-	pRegisterClassExW    = user32.NewProc("RegisterClassExW")
-	pCreateWindowExW     = user32.NewProc("CreateWindowExW")
-	pDefWindowProcW      = user32.NewProc("DefWindowProcW")
-	pGetMessageW         = user32.NewProc("GetMessageW")
-	pGetFocus            = user32.NewProc("GetFocus")
-	pIsChild             = user32.NewProc("IsChild")
-	pTranslateMessage    = user32.NewProc("TranslateMessage")
-	pDispatchMessageW    = user32.NewProc("DispatchMessageW")
-	pPostQuitMessage     = user32.NewProc("PostQuitMessage")
-	pPostMessageW        = user32.NewProc("PostMessageW")
-	pSendMessageW        = user32.NewProc("SendMessageW")
-	pMoveWindow          = user32.NewProc("MoveWindow")
-	pSetWindowTextW      = user32.NewProc("SetWindowTextW")
-	pGetClientRect       = user32.NewProc("GetClientRect")
-	pBeginPaint          = user32.NewProc("BeginPaint")
-	pEndPaint            = user32.NewProc("EndPaint")
-	pInvalidateRect      = user32.NewProc("InvalidateRect")
-	pFillRect            = user32.NewProc("FillRect")
-	pDrawTextW           = user32.NewProc("DrawTextW")
-	pSetTimer            = user32.NewProc("SetTimer")
-	pKillTimer           = user32.NewProc("KillTimer")
-	pSetCapture          = user32.NewProc("SetCapture")
-	pReleaseCapture      = user32.NewProc("ReleaseCapture")
-	pSetFocus            = user32.NewProc("SetFocus")
-	pMessageBoxW         = user32.NewProc("MessageBoxW")
-	pLoadCursorW         = user32.NewProc("LoadCursorW")
-	pLoadImageW          = user32.NewProc("LoadImageW")
-	pGetSystemMetrics    = user32.NewProc("GetSystemMetrics")
-	pShowWindow          = user32.NewProc("ShowWindow")
-	pUpdateWindow        = user32.NewProc("UpdateWindow")
-	pGetKeyState         = user32.NewProc("GetKeyState")
-	pEnableWindow        = user32.NewProc("EnableWindow")
-	pGetDC               = user32.NewProc("GetDC")
-	pReleaseDC           = user32.NewProc("ReleaseDC")
-	pGetSysColor         = user32.NewProc("GetSysColor")
-	pGetSysColorBrush    = user32.NewProc("GetSysColorBrush")
-	pSetWindowPos        = user32.NewProc("SetWindowPos")
-	pDestroyWindow       = user32.NewProc("DestroyWindow")
-	pSetProcessDPIAware  = user32.NewProc("SetProcessDPIAware")
-	pCreateCompatibleDC  = gdi32.NewProc("CreateCompatibleDC")
-	pCreateCompatibleBmp = gdi32.NewProc("CreateCompatibleBitmap")
-	pSelectObject        = gdi32.NewProc("SelectObject")
-	pSaveDC              = gdi32.NewProc("SaveDC")
-	pRestoreDC           = gdi32.NewProc("RestoreDC")
-	pIntersectClipRect   = gdi32.NewProc("IntersectClipRect")
-	pScreenToClient      = user32.NewProc("ScreenToClient")
-	pDeleteObject        = gdi32.NewProc("DeleteObject")
-	pDeleteDC            = gdi32.NewProc("DeleteDC")
-	pBitBlt              = gdi32.NewProc("BitBlt")
-	pCreateSolidBrush    = gdi32.NewProc("CreateSolidBrush")
-	pSetBkMode           = gdi32.NewProc("SetBkMode")
-	pSetTextColor        = gdi32.NewProc("SetTextColor")
-	pCreateFontW         = gdi32.NewProc("CreateFontW")
-	pGetDeviceCaps       = gdi32.NewProc("GetDeviceCaps")
-	pStretchDIBits       = gdi32.NewProc("StretchDIBits")
-	pSetStretchBltMode   = gdi32.NewProc("SetStretchBltMode")
-	pGetModuleHandleW    = kernel32.NewProc("GetModuleHandleW")
-	pInitCommonControls  = comctl32.NewProc("InitCommonControlsEx")
-	pGetOpenFileNameW    = comdlg32.NewProc("GetOpenFileNameW")
-	pGetSaveFileNameW    = comdlg32.NewProc("GetSaveFileNameW")
-	pDragQueryFileW      = shell32.NewProc("DragQueryFileW")
-	pDragFinish          = shell32.NewProc("DragFinish")
-	pShellExecuteW       = shell32.NewProc("ShellExecuteW")
+	pRegisterClassExW      = user32.NewProc("RegisterClassExW")
+	pCreateWindowExW       = user32.NewProc("CreateWindowExW")
+	pDefWindowProcW        = user32.NewProc("DefWindowProcW")
+	pGetMessageW           = user32.NewProc("GetMessageW")
+	pGetFocus              = user32.NewProc("GetFocus")
+	pIsChild               = user32.NewProc("IsChild")
+	pTranslateMessage      = user32.NewProc("TranslateMessage")
+	pDispatchMessageW      = user32.NewProc("DispatchMessageW")
+	pPostQuitMessage       = user32.NewProc("PostQuitMessage")
+	pPostMessageW          = user32.NewProc("PostMessageW")
+	pSendMessageW          = user32.NewProc("SendMessageW")
+	pMoveWindow            = user32.NewProc("MoveWindow")
+	pSetWindowTextW        = user32.NewProc("SetWindowTextW")
+	pGetClientRect         = user32.NewProc("GetClientRect")
+	pBeginPaint            = user32.NewProc("BeginPaint")
+	pEndPaint              = user32.NewProc("EndPaint")
+	pInvalidateRect        = user32.NewProc("InvalidateRect")
+	pFillRect              = user32.NewProc("FillRect")
+	pDrawTextW             = user32.NewProc("DrawTextW")
+	pSetTimer              = user32.NewProc("SetTimer")
+	pKillTimer             = user32.NewProc("KillTimer")
+	pSetCapture            = user32.NewProc("SetCapture")
+	pReleaseCapture        = user32.NewProc("ReleaseCapture")
+	pSetFocus              = user32.NewProc("SetFocus")
+	pMessageBoxW           = user32.NewProc("MessageBoxW")
+	pLoadCursorW           = user32.NewProc("LoadCursorW")
+	pLoadImageW            = user32.NewProc("LoadImageW")
+	pGetSystemMetrics      = user32.NewProc("GetSystemMetrics")
+	pShowWindow            = user32.NewProc("ShowWindow")
+	pUpdateWindow          = user32.NewProc("UpdateWindow")
+	pGetKeyState           = user32.NewProc("GetKeyState")
+	pEnableWindow          = user32.NewProc("EnableWindow")
+	pGetDC                 = user32.NewProc("GetDC")
+	pReleaseDC             = user32.NewProc("ReleaseDC")
+	pGetSysColor           = user32.NewProc("GetSysColor")
+	pGetSysColorBrush      = user32.NewProc("GetSysColorBrush")
+	pSetWindowPos          = user32.NewProc("SetWindowPos")
+	pDestroyWindow         = user32.NewProc("DestroyWindow")
+	pSetProcessDPIAware    = user32.NewProc("SetProcessDPIAware")
+	pCreateCompatibleDC    = gdi32.NewProc("CreateCompatibleDC")
+	pCreateCompatibleBmp   = gdi32.NewProc("CreateCompatibleBitmap")
+	pSelectObject          = gdi32.NewProc("SelectObject")
+	pSaveDC                = gdi32.NewProc("SaveDC")
+	pRestoreDC             = gdi32.NewProc("RestoreDC")
+	pIntersectClipRect     = gdi32.NewProc("IntersectClipRect")
+	pScreenToClient        = user32.NewProc("ScreenToClient")
+	pDeleteObject          = gdi32.NewProc("DeleteObject")
+	pDeleteDC              = gdi32.NewProc("DeleteDC")
+	pBitBlt                = gdi32.NewProc("BitBlt")
+	pCreateSolidBrush      = gdi32.NewProc("CreateSolidBrush")
+	pSetBkMode             = gdi32.NewProc("SetBkMode")
+	pSetTextColor          = gdi32.NewProc("SetTextColor")
+	pCreateFontW           = gdi32.NewProc("CreateFontW")
+	pGetDeviceCaps         = gdi32.NewProc("GetDeviceCaps")
+	pStretchDIBits         = gdi32.NewProc("StretchDIBits")
+	pSetStretchBltMode     = gdi32.NewProc("SetStretchBltMode")
+	pGetModuleHandleW      = kernel32.NewProc("GetModuleHandleW")
+	pGetConsoleProcessList = kernel32.NewProc("GetConsoleProcessList")
+	pFreeConsole           = kernel32.NewProc("FreeConsole")
+	pInitCommonControls    = comctl32.NewProc("InitCommonControlsEx")
+	pGetOpenFileNameW      = comdlg32.NewProc("GetOpenFileNameW")
+	pGetSaveFileNameW      = comdlg32.NewProc("GetSaveFileNameW")
+	pDragQueryFileW        = shell32.NewProc("DragQueryFileW")
+	pDragFinish            = shell32.NewProc("DragFinish")
+	pShellExecuteW         = shell32.NewProc("ShellExecuteW")
 )
 
 // uintptrescapes により、引数中の unsafe.Pointer→uintptr 変換先がGCで解放/移動されない。
@@ -1494,7 +1498,25 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 	return call(pDefWindowProcW, hwnd, msg, wp, lp)
 }
 
+// main は、引数が CLI のコマンド（info・cut・convert・captions・--help）なら CLI として動き、
+// そうでなければ画面を開く（ファイルを引数に渡されたときは、そのファイルを開く）。
+// kittoku.exe は CLI でも使えるようにコンソールのアプリとして作るため、エクスプローラーから起動したときは、
+// 用意されたコンソールの窓を閉じてから画面を開く（一瞬だけ黒い窓が出る）。
+// 仕様: docs/spec/release.md#windows-版
+// 仕様: docs/spec/cli.md
 func main() {
+	core.Bundled = bundledFFmpeg // 内包した ffmpeg を最初に探す
+	if len(os.Args) > 1 && cli.IsCommand(os.Args[1]) {
+		cli.Prog = "kittoku"
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		code := cli.Run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+		stop()
+		os.Exit(code)
+	}
+	var pids [2]uint32
+	if call(pGetConsoleProcessList, uintptr(unsafe.Pointer(&pids[0])), 2) == 1 {
+		call(pFreeConsole) // コンソールを使っているのが自分だけ（エクスプローラーから起動した）なら閉じる
+	}
 	runtime.LockOSThread()
 	a := A
 	initLang()
@@ -1511,7 +1533,7 @@ func main() {
 	if a.dpi < 96 {
 		a.dpi = 96
 	}
-	a.ffmpeg = findExe([]string{"ffmpeg"}, []string{`C:\ffmpeg\bin`})
+	a.ffmpeg = core.FindFFmpeg() // 内包した ffmpeg → 同じフォルダ → PATH → 一般的な場所
 	a.makeFonts()
 
 	cls := w16("KittokuWnd")

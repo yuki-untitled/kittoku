@@ -1,4 +1,5 @@
-package main
+// Package cli は、画面を使わずに、まとめて・自動で切るためのコマンド（Mac・Linux の kittoku-cli と、Windows の kittoku.exe の CLI）。
+package cli
 
 // kittoku-cli: 画面を使わずに、まとめて・自動で切るためのコマンド。
 // 仕様: docs/spec/cli.md
@@ -132,7 +133,24 @@ func langArg(args []string) string {
 	return ""
 }
 
-func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+// Prog は、使い方の説明に出すコマンドの名前（Windows では kittoku.exe 自身が CLI になるので "kittoku"）。
+var Prog = "kittoku-cli"
+
+// IsCommand は、arg が CLI のコマンド（またはヘルプ）か。Windows の kittoku.exe が、画面と CLI のどちらで動くかを決めるのに使う。
+// 仕様: docs/spec/cli.md
+func IsCommand(arg string) bool {
+	switch arg {
+	case "info", "cut", "convert", "captions", "help", "--help", "-h":
+		return true
+	}
+	return false
+}
+
+// usageText は、使い方の説明（コマンドの名前を Prog に合わせる）。
+func usageText() string { return strings.ReplaceAll(i18n.T("cli.usage"), "kittoku-cli", Prog) }
+
+// Run は、CLI を 1 回動かし、終了コードを返す。仕様: docs/spec/cli.md#終了コード
+func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	i18n.SetLang(i18n.DetectOS())
 	if l := langArg(args); l != "" && !i18n.SetLang(l) {
 		fmt.Fprintln(stderr, i18n.T("cli.error", i18n.T("cli.err.bad_lang", l)))
@@ -143,7 +161,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		if len(args) == 0 {
 			w, code = stderr, exitUsage
 		}
-		fmt.Fprintln(w, i18n.T("cli.usage"))
+		fmt.Fprintln(w, usageText())
 		return code
 	}
 	o, err := parse(args)
@@ -170,7 +188,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintln(stderr, i18n.T("cli.error", err))
 	var ue usageError
 	if errors.As(err, &ue) {
-		fmt.Fprintln(stderr, "\n"+i18n.T("cli.usage"))
+		fmt.Fprintln(stderr, "\n"+usageText())
 		return exitUsage
 	}
 	return exitError

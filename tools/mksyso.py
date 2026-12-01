@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Windows用のリソース（マニフェストとアプリアイコン）を COFF .syso として生成する。go build が自動で exe に埋め込む。
+consoleAllocationPolicy=detached: kittoku.exe は CLI のためにコンソールのアプリとして作るが、Windows 11 24H2 以降では、
+エクスプローラーから起動したときにコンソールの窓を作らない（それより前の Windows では、起動してすぐ閉じる）。
 使い方: cd windows && python3 ../tools/mksyso.py
 アイコンは assets/icon/kittoku.ico（tools/mkicons.sh で作る）。アイコンのリソース番号は 1（LoadIcon で使う）。
 仕様: docs/spec/release.md#アプリアイコン"""
@@ -19,6 +21,7 @@ MANIFEST = b'''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
     <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
     <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2,PerMonitor</dpiAwareness>
     <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
+    <consoleAllocationPolicy xmlns="http://schemas.microsoft.com/SMI/2024/WindowsSettings">detached</consoleAllocationPolicy>
   </windowsSettings></application>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges>
     <requestedExecutionLevel level="asInvoker" uiAccess="false"/>

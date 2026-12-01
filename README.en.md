@@ -31,7 +31,7 @@ Download the file for your computer from [Releases](https://github.com/yuki-unti
 To check that a download is intact, compare it with the value in `kittoku-<version>-SHA256SUMS.txt` on the same page.
 
 ### Windows
-1. Right-click the zip, choose "Extract All", and start `kittoku.exe` in the extracted folder. No installation is needed
+1. Right-click the zip, choose "Extract All", and start `kittoku.exe` in the extracted folder. No installation is needed. `kittoku.exe` also contains ffmpeg and the command-line tool (ffmpeg is written to `%LOCALAPPDATA%\kittoku` the first time it is needed). On Windows versions older than Windows 11 24H2, a black window flashes briefly at startup because kittoku.exe also works from the command line; this is harmless
 2. The first time, Windows may say "Windows protected your PC", because kittoku is not signed. Click "More info", then "Run anyway" (you will not be asked again)
 
 ### Mac
@@ -39,7 +39,7 @@ To check that a download is intact, compare it with the value in `kittoku-<versi
 2. The first time, macOS says the app cannot be opened or that the developer cannot be verified, because kittoku is not signed or notarized. Allow it once in one of these ways:
    - macOS 15 or later: close the message with "Done", open System Settings → Privacy & Security, find the message about "kittoku" near the bottom, click "Open Anyway", and enter your password
    - macOS 14: in Finder, right-click (or Control-click) `kittoku.app`, choose "Open", then click "Open" in the dialog
-3. The command-line tool `kittoku-cli` is in the "Extras" folder of the dmg. Copy it anywhere you like (it uses the ffmpeg inside `kittoku.app`)
+3. The command-line tool `kittoku-cli` is inside `kittoku.app` (`/Applications/kittoku.app/Contents/MacOS/kittoku-cli`; see "Command-line tool" below)
 
 ## How to use
 1. Start kittoku and drag a file onto the window (or click "Open File…")
@@ -86,19 +86,19 @@ You can save your segments and settings as a project (`.ktk`) from the "File" me
 - If you cut a file from inside an AVCHD BDMV folder, the output is a standalone .MTS/.M2TS file. Playlists (.MPL) and similar files are not updated, so the result is not a disc structure that cameras or recorders can play
 
 ## Preview and ffmpeg
-The download includes ffmpeg, which kittoku uses for previews, thumbnails, playback, smart cut and MP4 export. Lossless cutting itself does not use ffmpeg, so cutting and exporting work even without it.
+The download includes ffmpeg (inside `kittoku.exe` on Windows and inside `kittoku.app` on the Mac), which kittoku uses for previews, thumbnails, playback, smart cut and MP4 export. Lossless cutting itself does not use ffmpeg, so cutting and exporting work even without it.
 
 ## Building from source
 Requires Go 1.24 or later. There are no external Go dependencies.
 
 ```sh
 # Windows version (can be cross-compiled from any OS)
-GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w" -o kittoku.exe ./windows
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o kittoku.exe ./windows   # tools/package.sh embeds ffmpeg
 
 # Mac version (requires macOS and Xcode; creates mac/build/kittoku.app)
 mac/build.sh
 
-# Command-line tool
+# Command-line tool (macOS / Linux)
 go build -o kittoku-cli ./cmd/kittoku-cli
 
 # Release packages (downloads and bundles ffmpeg; written to dist/)
@@ -108,7 +108,9 @@ tools/package.sh 0.1.0 windows-amd64   # also windows-arm64 / macos
 ## Command-line tool (kittoku-cli)
 kittoku-cli cuts files without the window, for batch jobs and automation. It runs on Windows, macOS and Linux.
 
-The download includes `kittoku-cli` (`kittoku-cli.exe` on Windows).
+- **Windows**: run `kittoku.exe` with a command (for example `kittoku.exe info recording.ts`). Read `kittoku-cli` in the examples below as `kittoku.exe`
+- **Mac**: `/Applications/kittoku.app/Contents/MacOS/kittoku-cli`. Create a link such as `ln -s /Applications/kittoku.app/Contents/MacOS/kittoku-cli /usr/local/bin/kittoku-cli` to run it as `kittoku-cli`
+- **Linux**: build it from source (install ffmpeg separately)
 
 ```sh
 kittoku-cli info recording.ts
@@ -134,9 +136,9 @@ kittoku-cli --help
 | `internal/editor/` | Editing state (shared by the Windows and Mac versions) |
 | `internal/testts/`, `internal/sampletest/` | Synthesized test TS files and the harness for tests with real recordings |
 | `i18n/` | Japanese and English text (shared by the Windows and Mac versions) |
-| `windows/` | Windows GUI (Win32) |
+| `windows/` | Windows version (Win32 GUI, also includes the command-line tool and ffmpeg) |
 | `mac/` | Mac GUI (SwiftUI; `mac/bridge/` connects it to the Go core) |
-| `cmd/kittoku-cli/` | Command-line tool |
+| `cmd/kittoku-cli/`, `internal/cli/` | Command-line tool (built into `kittoku.exe` on Windows) |
 | `assets/icon/` | App icon (drawn by `icon.swift`, converted for each OS by `tools/mkicons.sh`) |
 | `tools/` | Release packaging (`package.sh`; the Mac dmg window is in `dmg/`), fetching the bundled ffmpeg (`fetch-ffmpeg.sh`, `ffmpeg.json`), and the Windows resources (manifest and icon, `mksyso.py`) |
 | `docs/spec/` | Specifications (in Japanese) |

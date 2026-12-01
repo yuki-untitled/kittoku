@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bytes"
@@ -76,7 +76,7 @@ func runCLI(t *testing.T, ctx context.Context, args ...string) result {
 		ctx = context.Background()
 	}
 	var o, e bytes.Buffer
-	code := run(ctx, append(args, "--lang", "ja"), &o, &e)
+	code := Run(ctx, append(args, "--lang", "ja"), &o, &e)
 	return result{code, o.String(), e.String()}
 }
 
@@ -236,11 +236,11 @@ func TestLangEnglish(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "not.ts")
 	os.WriteFile(p, bytes.Repeat([]byte("not a transport stream "), 1000), 0o644)
 	var o, e bytes.Buffer
-	code := run(context.Background(), []string{"info", p, "--lang", "en"}, &o, &e)
+	code := Run(context.Background(), []string{"info", p, "--lang", "en"}, &o, &e)
 	if code != 1 || !strings.Contains(e.String(), "Not recognized as MPEG-TS") {
 		t.Errorf("終了コード %d: %s", code, e.String())
 	}
-	if code := run(context.Background(), []string{"info", p, "--lang", "fr"}, &o, &e); code != 2 {
+	if code := Run(context.Background(), []string{"info", p, "--lang", "fr"}, &o, &e); code != 2 {
 		t.Errorf("--lang fr で終了コード %d、期待 2", code)
 	}
 	i18n.SetLang("ja")

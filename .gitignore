@@ -11,6 +11,8 @@ ffprobe*
 # 取得先の一覧と取得の仕組みは入れる
 !tools/ffmpeg.json
 !tools/fetch-ffmpeg.sh
+# ffmpeg を扱う Go のソース（ffmpeg そのもの・内包用の ffmpeg.exe.gz は入れない）
+!*.go
 
 # 書き出し途中のファイル・テスト用の録画（録画はリポジトリに入れない。docs/spec/sample-tests.md）
 /samples/

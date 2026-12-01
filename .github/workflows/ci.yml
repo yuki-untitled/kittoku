@@ -50,7 +50,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: build
-        run: GOOS=windows GOARCH=${{ matrix.arch }} go build -trimpath -ldflags "-H windowsgui -s -w" -o dist/kittoku.exe ./windows
+        run: GOOS=windows GOARCH=${{ matrix.arch }} go build -trimpath -ldflags "-s -w" -o dist/kittoku.exe ./windows
       - uses: actions/upload-artifact@v4
         with:
           name: kittoku-windows-${{ matrix.arch }}

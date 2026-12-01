@@ -34,10 +34,16 @@ cp Info.plist "$app/Contents/Info.plist"
 cp ../assets/icon/kittoku.icns "$app/Contents/Resources/" # アプリアイコン。仕様: docs/spec/release.md#アプリアイコン
 plutil -replace CFBundleShortVersionString -string "${ver%%-*}" "$app/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "$ver" "$app/Contents/Info.plist"
+# コマンドライン版（kittoku-cli）も、アプリの中に入れる（ユニバーサル版。中の ffmpeg を使う）。仕様: docs/spec/release.md#mac-版
+for arch in arm64 amd64; do
+  GOOS=darwin GOARCH=$arch go build -trimpath -ldflags "-s -w -X github.com/yuki-untitled/kittoku/core.Version=$ver" -o "$out/cli-$arch" ../cmd/kittoku-cli
+done
+lipo -create "$out/cli-arm64" "$out/cli-amd64" -output "$app/Contents/MacOS/kittoku-cli"
+codesign --force --sign - "$app/Contents/MacOS/kittoku-cli" >/dev/null 2>&1 || true
 # 同梱する ffmpeg（あれば）。配布用のパッケージでは必ず入れる。ビルドした人の署名はそのまま残す
 if [ -n "${KITTOKU_FFMPEG:-}" ]; then
   cp "$KITTOKU_FFMPEG" "$app/Contents/MacOS/ffmpeg"
-  cp ../THIRD_PARTY_LICENSES ../LICENSE "$app/Contents/Resources/"
+  cp ../THIRD_PARTY_LICENSES ../LICENSE ../README.md ../README.en.md "$app/Contents/Resources/"
 fi
 # アプリ全体は、署名なし（アドホック）で封じる。中の ffmpeg の署名は変えない。仕様: docs/spec/release.md
 codesign --force --sign - "$app" >/dev/null 2>&1 || true

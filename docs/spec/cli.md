@@ -9,7 +9,10 @@
 ## 実現内容（What）
 
 ### 配布
-- Windows・macOS・Linux 向けに、単体で動くコマンド `kittoku-cli` を配布する
+- Windows・macOS・Linux で使える。配布の形は OS ごとに違う（[release.md](release.md)）
+  - Windows: `kittoku.exe` 自身が CLI になる。`kittoku.exe info 録画.ts` のように、コマンドを付けて起動する
+  - macOS: `kittoku.app/Contents/MacOS/kittoku-cli`（アプリの中に入っている）
+  - Linux: 単体で動く `kittoku-cli`（ffmpeg は別に用意する）
 - 機能と結果は GUI と同じ（同じ入力と設定なら、書き出されるファイルの中身も同じ）
 
 ### コマンド
@@ -79,7 +82,8 @@
 ## 制約・関連機能
 - 今の確認用 CLI（`--info` / `--cut`）は、このコマンドに置き換える
 
-- コマンド名は `kittoku-cli` とする。Windows ではファイル名の大文字と小文字を区別しないため、GUI の `kittoku.exe` と同じ名前にはできないから
+- コマンド名は、macOS・Linux では `kittoku-cli` とする。Windows では、画面と同じ `kittoku.exe` にコマンドを付けて使う（ファイルを 1 つにまとめるため）
+- Windows の `kittoku.exe` は、最初の引数が `info`・`cut`・`convert`・`captions`・`help`・`--help`・`-h` のときに CLI として動き、それ以外（引数なし・ファイルの場所）のときは画面を開く
 
 ## 変更理由
 - なし: まとめて処理したい利用者や、自動処理したい利用者のための新機能として新規作成。確認用 CLI を正式な機能に置き換える
@@ -88,4 +92,5 @@
 - なし: 端末でないときは進捗を出さないことを追記した
 - なし: スマートカットを実装したため、`--smart` の時刻の合わせ方と、使えない場合の扱いを追記した
 - なし: MP4 への変換（かんたん設定）を実装したため、`convert` の指定を追記した
+- なし: 利用者の希望で、Windows では kittoku.exe 自身が CLI として動くようにし、macOS では CLI をアプリの中に入れた
 - なし: 字幕を SRT で書き出す `captions` を加え、`convert` で字幕を MP4 に入れるようにした（[captions.md](captions.md)）

@@ -12,7 +12,11 @@ kittoku 本体は MIT ライセンスです（LICENSE を参照）。この配�
 ------------------------------------------------------------------------------
 
 kittoku runs the bundled ffmpeg as a separate program (for previews, playback,
-smart cut and MP4 conversion). It is not linked into kittoku.
+smart cut and MP4 conversion). It is not linked into kittoku. On Windows, the
+unmodified ffmpeg.exe is stored compressed inside kittoku.exe and written to
+%LOCALAPPDATA%\kittoku the first time it is needed; on the Mac it is placed in
+kittoku.app/Contents/MacOS. / Windows では、元のままの ffmpeg.exe を kittoku.exe
+の中に圧縮して入れ、初めて使うときに %LOCALAPPDATA%\kittoku へ取り出します。
 
 The bundled ffmpeg was built with --enable-gpl and --enable-version3, and
 includes GPL components such as x264 and x265. It is therefore distributed
