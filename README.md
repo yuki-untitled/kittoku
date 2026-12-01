@@ -137,7 +137,7 @@ kittoku-cli --help
 | `internal/testts/`・`internal/sampletest/` | テスト用の TS の合成と、実際の録画を使うテストの土台 |
 | `i18n/` | 日本語と英語の文言（Windows 版・Mac 版で共通） |
 | `windows/` | Windows 版（Win32 の画面。コマンドラインと ffmpeg も入る） |
-| `mac/` | Mac 版 GUI（SwiftUI。`mac/bridge/` が Go の core とのつなぎ） |
+| `mac/` | Mac 版 GUI（SwiftUI。`Sources/Kittoku/` の中は `App/`・`Model/`・`Views/` に分け、`mac/bridge/` が Go の core とのつなぎ） |
 | `cmd/kittoku-cli/`・`internal/cli/` | コマンドライン版（Windows では `kittoku.exe` に入る） |
 | `assets/icon/` | アプリアイコン（`icon.swift` で描き、`tools/mkicons.sh` で各 OS の形式にする） |
 | `tools/` | 配布パッケージの作成（`package.sh`、Mac の dmg の窓は `dmg/`）、同梱する ffmpeg の取得（`fetch-ffmpeg.sh`・`ffmpeg.json`）、Windows 用のリソース（マニフェストとアイコン）の生成（`mksyso.py`） |

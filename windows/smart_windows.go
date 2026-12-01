@@ -25,12 +25,10 @@ func (a *App) need() bool { return a.s != nil && len(a.s.Bounds) > 0 }
 // smartOn は、スマートカットがオンで、位置がフレームの番号になっているか。
 func (a *App) smartOn() bool { return a.s != nil && a.s.SmartOn() }
 
-func (a *App) posCount() int              { return a.s.PosCount() }
-func (a *App) posT(i int) float64         { return a.s.PosT(i) }
-func (a *App) posPkt(i int) int64         { return a.s.PosPkt(i) }
-func (a *App) nearestPos(t float64) int   { return a.s.NearestPos(t) }
-func (a *App) exportRanges() [][2]int     { return a.s.ExportRanges() }
-func (a *App) keyOffsetText(d int) string { return a.s.KeyOffsetText(d) }
+func (a *App) posCount() int            { return a.s.PosCount() }
+func (a *App) posT(i int) float64       { return a.s.PosT(i) }
+func (a *App) nearestPos(t float64) int { return a.s.NearestPos(t) }
+func (a *App) exportRanges() [][2]int   { return a.s.ExportRanges() }
 
 // smartReason は、スマートカットを使えないときの理由（使えるなら ""）。
 // 仕様: docs/spec/smart-cut.md#対応する映像

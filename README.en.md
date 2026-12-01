@@ -137,7 +137,7 @@ kittoku-cli --help
 | `internal/testts/`, `internal/sampletest/` | Synthesized test TS files and the harness for tests with real recordings |
 | `i18n/` | Japanese and English text (shared by the Windows and Mac versions) |
 | `windows/` | Windows version (Win32 GUI, also includes the command-line tool and ffmpeg) |
-| `mac/` | Mac GUI (SwiftUI; `mac/bridge/` connects it to the Go core) |
+| `mac/` | Mac GUI (SwiftUI; `Sources/Kittoku/` is split into `App/`, `Model/` and `Views/`; `mac/bridge/` connects it to the Go core) |
 | `cmd/kittoku-cli/`, `internal/cli/` | Command-line tool (built into `kittoku.exe` on Windows) |
 | `assets/icon/` | App icon (drawn by `icon.swift`, converted for each OS by `tools/mkicons.sh`) |
 | `tools/` | Release packaging (`package.sh`; the Mac dmg window is in `dmg/`), fetching the bundled ffmpeg (`fetch-ffmpeg.sh`, `ffmpeg.json`), and the Windows resources (manifest and icon, `mksyso.py`) |
