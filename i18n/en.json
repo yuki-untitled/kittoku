@@ -34,6 +34,7 @@
   "btn.add_seg": "Add Segment (A)",
   "btn.del_seg": "Delete",
   "btn.clear_segs": "Clear All",
+  "msg.play_failed": "Could not start playback: {0}",
   "btn.play": "Play",
   "btn.stop": "Stop",
   "key.space": "Space",

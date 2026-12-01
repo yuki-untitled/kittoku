@@ -6,6 +6,8 @@ package main
 
 import (
 	"encoding/binary"
+	"errors"
+	"github.com/yuki-untitled/kittoku/i18n"
 	"io"
 	"math"
 	"os/exec"
@@ -98,7 +100,12 @@ func (a *App) startPlay() {
 	p.audio = hiddenCmd(nil, a.ffmpeg, editor.PlayAudioArgs(a.s.Info.Path, t)...)
 	vout, err1 := p.video.StdoutPipe()
 	aout, err2 := p.audio.StdoutPipe()
-	if err1 != nil || err2 != nil || p.video.Start() != nil {
+	err := errors.Join(err1, err2)
+	if err == nil {
+		err = p.video.Start()
+	}
+	if err != nil { // 再生を始められない理由を、状態の欄に出す（黙って何もしないと、原因が分からないため）
+		setText(a.lblStatus, i18n.T("msg.play_failed", err))
 		return
 	}
 	if p.audio.Start() != nil {

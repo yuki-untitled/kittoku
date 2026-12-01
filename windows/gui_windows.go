@@ -858,6 +858,7 @@ func (a *App) openSource(path string, after func()) {
 			setText(a.lblInfo, a.infoText())
 			a.updateTitle()
 			a.updateSmartButton()
+			a.updatePlayButton() // 開き終わってから、再生ボタンを押せるようにする（setBusy(false) の時点では、まだ開いていない）
 			if r := a.smartReason(); r != "" {
 				setText(a.lblStatus, r) // スマートカットを使えない理由。仕様: docs/spec/smart-cut.md#対応する映像
 			}

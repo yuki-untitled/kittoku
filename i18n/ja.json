@@ -34,6 +34,7 @@
   "btn.add_seg": "区間を追加 (A)",
   "btn.del_seg": "選択を削除",
   "btn.clear_segs": "全クリア",
+  "msg.play_failed": "再生を始められません: {0}",
   "btn.play": "再生",
   "btn.stop": "停止",
   "key.space": "スペース",
